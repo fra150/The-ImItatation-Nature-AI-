@@ -26,6 +26,9 @@ router.post(
 
 // Register FireEvent routes
 router.get('/', fireEventController.getAllFireEvents);
+// Export CSV pubblico come le altre letture. Registrato prima delle route
+// parametriche per evitare che un futuro '/:id' possa intercettare 'export.csv'.
+router.get('/export.csv', fireEventController.getFireEventsCsv);
 router.post('/', fireEventController.createFireEvent);
 // Rilevamento incendio -> crea FireEvent + dispatch del drone più vicino.
 // È una MUTAZIONE: protetta da JWT a livello di app (protectMutations).

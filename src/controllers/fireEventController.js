@@ -67,6 +67,58 @@ const getAllFireEvents = async (req, res, next) => {
   }
 };
 
+// Serializza un singolo valore in una cella CSV secondo RFC 4180: null e
+// undefined diventano stringa vuota, le virgolette doppie vengono raddoppiate
+// e il campo viene racchiuso tra virgolette se contiene virgola, virgolette o
+// newline.
+const csvCell = (value) => {
+  if (value === null || value === undefined) return '';
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+};
+
+/**
+ * Esporta tutti gli incidenti incendio in CSV (RFC 4180), con BOM UTF-8 per
+ * l'apertura diretta in Excel.
+ * @param {Object} req - Request object
+ * @param {Object} res - Response object
+ * @returns {string} CSV scaricabile
+ */
+const getFireEventsCsv = async (req, res, next) => {
+  try {
+    // Il model non espone un campo `date`: si ordina per id (dal più recente).
+    // Se in futuro venisse aggiunta una colonna `date`, questa avrà priorità.
+    const orderColumn = FireEvent.rawAttributes.date ? 'date' : 'id';
+    const fireEvents = await FireEvent.findAll({ order: [[orderColumn, 'DESC']] });
+
+    // Header derivato dagli attributi reali del model; createdAt/updatedAt
+    // restano fuori perché sono metadati tecnici, non dati dell'incidente.
+    const columns = Object.keys(FireEvent.rawAttributes).filter(
+      (name) => name !== 'createdAt' && name !== 'updatedAt',
+    );
+
+    const lines = [columns.join(',')];
+    fireEvents.forEach((fireEvent) => {
+      lines.push(columns.map((column) => csvCell(fireEvent.get(column))).join(','));
+    });
+
+    // BOM UTF-8 in testa + righe separate da CRLF come da RFC 4180.
+    const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+    const today = new Date().toISOString().slice(0, 10);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="fire-events-${today}.csv"`);
+    return res.status(200).send(csv);
+  } catch (error) {
+    logger.error('Error exporting fire events CSV:', error);
+    res.status(500).json({ error: 'Failed to export fire events' });
+    next(error);
+  }
+};
+
 /**
  * Creates a new fire event
  * @param {Object} req - Request object
@@ -322,6 +374,7 @@ module.exports = {
   getFireSpreadEstimate,
   getFireBriefing,
   getAllFireEvents,
+  getFireEventsCsv,
   createFireEvent,
   updateFireEvent,
   deleteFireEvent,

@@ -1,5 +1,5 @@
 # 🗺️ Repository Map — The ImItatation Nature AI
-> Generata: 2026-09-27 · main `72a04ed` · Scopo: orientare Aider/agenti sui path reali.
+> Aggiornata: 2026-11-29 · main `28fa88f` · Scopo: orientare Aider/agenti sui path reali.
 
 ## Root
 ```
@@ -24,9 +24,12 @@ The-ImItatation-Nature-AI--main/
 │   ├── src/App.jsx         # Protected valida forma JWT
 │   ├── src/pages/Login.jsx + Register.jsx  # dev-only hint, role viewer
 │   ├── src/pages/Dashboard.jsx  # banner loadError, live socket, overlay spread
+│   ├── src/components/DroneCommander.jsx  # G1: comandi droni (RBAC UI)
+│   ├── src/components/DroneHistory.jsx    # G2: sparkline batteria/segnale/quota/velocità
+│   ├── src/components/ExportIncidents.jsx # G3: download CSV incidenti
 │   └── vite.config.js      # host:true, port 5173
 ├── scripts/seed.js         # force:true + blocco prod, 3 hash separati, 3 utenti/ruoli
-├── tests/                  # 19 suite, 106 test (rbac, authRefresh, db.integration, droneRelease…)
+├── tests/                  # 20 suite, 110 test (rbac, authRefresh, db.integration, droneRelease…)
 ├── filemd/                 # diario.md, cosa fare.md (locale!), REFACTORING_PLAN.md
 ├── .aider.conf.yml         # config Aider (model, repo-map, read-only)
 ├── .aiderignore            # esclusioni secrets/DB/build
@@ -38,6 +41,8 @@ The-ImItatation-Nature-AI--main/
 - **RBAC:** `auth` → `requireRole`: viewer mai muta, operator muta operativo, admin anche `/api/users`.
 - **Realtime:** Socket.io JWT handshake, eventi `drone:update/fire:new/fire:dispatch`.
 - **IoT:** `drones/{id}/telemetry` → DB → `drone:update`; comandi via `sendCommand/sendMission/release-agent`.
+- **Storico:** `GET /drones/:id/history?limit=N` → ultime N righe `DroneData` (DESC) → sparkline in dashboard.
+- **Export:** `GET /api/fire-events/export.csv` → CSV RFC 4180 con BOM UTF-8 (pubblico, come le altre letture).
 
 ## Porte & env
 - Backend `:3001` (`PORT`), frontend `:5173` (`vite`), `:3000` = Grafana (mai usare).
@@ -45,5 +50,5 @@ The-ImItatation-Nature-AI--main/
 - Mai committare: `.env`, `secrets/`, `*.sqlite`, `frontend/.env.local`, `*.log`, `.claude/`.
 
 ## Test & build
-- `npm test` → 106/106 · `cd frontend; npm run build` → pulito.
+- `npm test` → 110/110 · `cd frontend; npm run build` → pulito (76 moduli).
 - Push token effimero: `git -c credential.helper= push "https://<token>@github.com/..." main` → `ls-remote` → pulisci.

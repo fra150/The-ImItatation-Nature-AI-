@@ -5,6 +5,8 @@ import { socket } from '../socket';
 import MapView from '../components/MapView';
 import EEPanel from '../components/EEPanel';
 import DroneCommander from '../components/DroneCommander';
+import DroneHistory from '../components/DroneHistory';
+import ExportIncidents from '../components/ExportIncidents';
 
 // I GET sono pubblici; estrae l'array qualunque sia la forma della risposta.
 const arr = (d) => (Array.isArray(d) ? d : d?.sensors || d?.areas || d?.drones || d?.data || []);
@@ -168,6 +170,8 @@ export default function Dashboard() {
                 .catch(() => {})
             }
           />
+          <DroneHistory drones={drones} />
+          <ExportIncidents count={fires.length} />
           <EEPanel />
         </main>
       </div>
