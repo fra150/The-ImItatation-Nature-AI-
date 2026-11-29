@@ -33,7 +33,8 @@ const incidentRoutes = require('./routes/incidentRoutes');
 // ============================================================
 app.use(express.json());
 app.use(cors());
-app.use(require('./middleware/rateLimiter'));
+const rateLimiter = require('./middleware/rateLimiter');
+app.use(rateLimiter);
 
 // ============================================================
 // Health endpoint per readiness probe (K8s / Brainverse_AI)
@@ -81,7 +82,7 @@ const requireAdminMutations = (req, res, next) =>
 const requireOperatorMutations = (req, res, next) =>
   isMutation(req) ? requireRole('admin', 'operator')(req, res, next) : next();
 
-app.use('/auth', authRoutes);
+app.use('/auth', rateLimiter.authLimiter, authRoutes);
 app.use('/sensors', protectMutations, sensorRoutes);
 app.use('/drones', protectMutations, droneRoutes);
 app.use('/gemini', protectMutations, geminiRoutes);

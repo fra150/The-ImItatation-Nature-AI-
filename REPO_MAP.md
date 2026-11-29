@@ -15,7 +15,7 @@ The-ImItatation-Nature-AI--main/
 │   │   └── auditController.js      # lettura audit log (admin-only)
 │   ├── middleware/auth.js  # JWT verify + role check + requireOperatorMutations
 │   ├── middleware/rbac.js  # requireRole(admin/operator/viewer), dopo auth
-│   ├── middleware/validator.js + rateLimiter.js  # 400 {errors[]}, 429 JSON+Retry-After
+│   ├── middleware/validator.js + rateLimiter.js  # 400 {errors[]}; globale 2000/15min, auth 50/15min
 │   ├── models/
 │   │   ├── user.js + refreshToken.js  # ruoli admin/operator/viewer, tokenHash sha256
 │   │   ├── mission.js      # missioni: stato, waypoint JSON, drone/incendio
