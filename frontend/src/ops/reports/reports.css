@@ -1,0 +1,224 @@
+/* Report & audit — stili locali alle due pagine (ops.css resta condiviso). */
+
+.ops-report-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* --- Registro audit --- */
+.ops-audit-action {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.ops-audit-detail {
+  display: inline-block;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+/* --- Foglio stampabile (tutto scoped a .ops-report-sheet) --- */
+.ops-report-sheet {
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+}
+.ops-report-sheet .ops-report-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 14px;
+  border-bottom: 3px solid #d4531d;
+}
+.ops-report-sheet .ops-report-head-main { min-width: 0; }
+.ops-report-sheet .ops-report-kicker {
+  margin: 0;
+  color: #a63f14;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.ops-report-sheet .ops-report-title {
+  margin: 6px 0 4px;
+  color: #111;
+  font-size: 25px;
+  letter-spacing: -0.02em;
+}
+.ops-report-sheet .ops-report-subtitle {
+  margin: 0;
+  color: #555;
+  font-size: 13px;
+}
+.ops-report-sheet .ops-report-head-meta {
+  flex: 0 0 auto;
+  color: #555;
+  font-size: 11.5px;
+  line-height: 1.6;
+  text-align: right;
+  white-space: nowrap;
+}
+.ops-report-sheet .ops-report-head-meta strong {
+  display: block;
+  color: #111;
+  font-size: 13px;
+}
+.ops-report-sheet .ops-report-muted { color: #666; font-weight: 400; }
+
+.ops-report-sheet .ops-report-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  background: #f7f7f7;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+.ops-report-sheet .ops-report-facts > div { min-width: 0; }
+.ops-report-sheet .ops-report-facts dt {
+  margin: 0;
+  color: #666;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ops-report-sheet .ops-report-facts dd {
+  margin: 2px 0 0;
+  color: #111;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ops-report-sheet .ops-report-weather { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.ops-report-sheet .ops-report-section { margin-top: 22px; }
+.ops-report-sheet .ops-report-section h2 {
+  margin: 0 0 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #ddd;
+  color: #111;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ops-report-sheet .ops-report-desc {
+  margin: 0;
+  color: #222;
+  white-space: pre-wrap;
+}
+.ops-report-sheet .ops-report-empty {
+  margin: 0;
+  color: #666;
+  font-size: 12px;
+  font-style: italic;
+}
+.ops-report-sheet .ops-report-source {
+  margin: 8px 0 0;
+  color: #666;
+  font-size: 11px;
+}
+
+.ops-report-sheet .ops-timeline-item { padding-bottom: 12px; }
+.ops-report-sheet .ops-timeline-item::before { background: #ddd; }
+.ops-report-sheet .ops-timeline-dot {
+  background: #c24b1b;
+  box-shadow: 0 0 0 3px rgba(194, 75, 27, 0.14);
+}
+.ops-report-sheet .ops-timeline-body { font-size: 12.5px; }
+.ops-report-sheet .ops-timeline-body strong { color: #111; font-size: 12.5px; }
+.ops-report-sheet .ops-timeline-body small { color: #666; font-size: 11px; }
+.ops-report-sheet .ops-report-timeline-detail {
+  margin: 2px 0 0;
+  color: #444;
+  font-size: 12px;
+}
+
+.ops-report-sheet .ops-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #111;
+  font-size: 12px;
+}
+.ops-report-sheet .ops-report-table th,
+.ops-report-sheet .ops-report-table td {
+  padding: 7px 8px;
+  border: 1px solid #ddd;
+  text-align: left;
+  vertical-align: top;
+}
+.ops-report-sheet .ops-report-table th {
+  background: #f2f2f2;
+  color: #444;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ops-report-sheet .ops-report-note-sm {
+  margin-top: 2px;
+  color: #666;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.ops-report-sheet .ops-report-footer {
+  margin-top: 26px;
+  padding-top: 10px;
+  border-top: 1px solid #ddd;
+  color: #666;
+  font-size: 10.5px;
+}
+.ops-report-sheet .ops-report-print-foot {
+  margin-top: 32px;
+  color: #444;
+  font-size: 11px;
+}
+.ops-report-sheet .ops-report-print-foot p { margin: 0 0 8px; }
+.ops-report-sheet .ops-report-signature {
+  width: 250px;
+  margin-top: 34px;
+  padding-top: 6px;
+  border-top: 1px solid #333;
+  font-size: 10.5px;
+}
+
+/* --- Stati della pagina report --- */
+.ops-report-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.ops-report-state p { margin: 0; }
+
+@media (max-width: 760px) {
+  .ops-report-sheet { padding: 20px; }
+  .ops-report-sheet .ops-report-head { flex-direction: column; gap: 10px; }
+  .ops-report-sheet .ops-report-head-meta { text-align: left; }
+  .ops-report-sheet .ops-report-facts,
+  .ops-report-sheet .ops-report-weather {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  .ops-report-toolbar { display: none !important; }
+  .ops-report-sheet {
+    max-width: none;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .ops-report-sheet .ops-report-head { border-bottom-color: #a33f14; }
+  .ops-report-sheet .ops-report-footer { display: none; }
+  .ops-report-sheet .ops-report-section { break-inside: avoid; }
+  .ops-report-sheet .ops-report-table tr { break-inside: avoid; }
+}

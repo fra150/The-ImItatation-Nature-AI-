@@ -1,0 +1,213 @@
+/* ============================================================
+   Missioni — stili specifici di lista e planner.
+   Le classi comuni (card, tabelle, form, badge) arrivano da ops.css.
+   ============================================================ */
+
+/* --- Notifiche leggere --- */
+.ops-notice {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #166534;
+  background: rgba(22, 101, 52, 0.18);
+  color: #bbf7d0;
+  font-size: 13px;
+}
+
+/* --- Tabella elenco --- */
+.missions-name-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 180px;
+}
+.missions-name {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.missions-name strong { font-size: 13px; }
+.missions-muted { color: var(--muted); font-size: 11px; }
+
+.missions-expand {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+}
+.missions-expand:hover { color: var(--text); border-color: var(--accent); }
+
+.missions-expanded-row > td {
+  background: rgba(255, 255, 255, 0.02);
+}
+.missions-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 4px 30px;
+}
+.missions-expanded-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.missions-note { margin: 0; font-size: 12.5px; color: var(--muted); }
+.missions-wp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 6px;
+}
+.missions-wp-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 12px;
+}
+.missions-wp-coords {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.missions-wp-item > .ops-waypoint-index { flex: 0 0 24px; }
+.missions-wp-alt {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.missions-actions-cell { white-space: nowrap; }
+.missions-actions-cell .ops-actions { flex-wrap: nowrap; }
+.missions-actions-cell .ops-btn { padding: 5px 8px; font-size: 12px; }
+
+/* --- Editor waypoint --- */
+.missions-wp-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin: 0;
+  list-style: none;
+}
+.missions-wp-editor .ops-waypoint { grid-template-columns: 26px minmax(0, 1fr) auto; }
+.missions-wp-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.missions-wp-alt-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.missions-wp-alt-field .ops-input {
+  width: 86px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.missions-wp-buttons { display: flex; gap: 2px; }
+.missions-icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.missions-icon-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+.missions-icon-btn.is-danger:hover:not(:disabled) {
+  border-color: #7f1d1d;
+  color: #fca5a5;
+}
+
+/* --- Mappa planner --- */
+.missions-map-wrap { position: relative; }
+.missions-map-hint {
+  position: absolute;
+  z-index: 500;
+  left: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(15, 20, 25, 0.86);
+  color: var(--text);
+  font-size: 11.5px;
+  pointer-events: none;
+}
+.missions-map-hint.is-readonly { color: var(--muted); }
+.missions-marker-wrap { background: transparent; border: 0; }
+.missions-marker {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+}
+
+/* --- Form planner --- */
+.missions-form { display: flex; flex-direction: column; gap: 12px; }
+.missions-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.missions-form-actions .ops-btn { flex: 1 1 auto; }
+.missions-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.missions-result {
+  border-color: #166534;
+  background: rgba(22, 101, 52, 0.1);
+}
+.missions-result p { margin: 0; }
+.missions-gate {
+  border-color: #92400e;
+  background: rgba(146, 64, 14, 0.12);
+}
+.missions-gate strong { font-size: 14px; }
+.missions-gate p { margin: 0; }
+.missions-error-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  text-align: left;
+}
+.missions-error-help {
+  margin: 6px 0 0;
+  color: #fecaca;
+  font-size: 11.5px;
+}

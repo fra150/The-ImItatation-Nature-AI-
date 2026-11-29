@@ -1,17 +1,50 @@
 const Drone = require('../models/drone');
 const { DroneData } = require('../models');
 const { sequelize } = require('../config/database');
+const { Op } = require('sequelize');
 const FireIncident = require('../models/fireEvents');
 const WeatherService = require('../services/weatherService');
 const AIAnalysisService = require('../services/aiAnalysisService');
 const { analyzeData } = require('../services/geminiService');
 const logger = require('../utils/logger');
+const auditService = require('../services/auditService');
 
 const { uploadDroneImage } = require('../utils/droneUtils');
 const fireWorkflow = require('../services/fireWorkflowService');
 const realtime = require('../services/realtimeService');
 const iotGateway = require('../services/iotGateway');
-const { check, validationResult } = require('express-validator');
+
+// Enum di stato del Drone (allineato al model). Validiamo qui per restituire
+// un 400 leggibile invece di lasciar fallire l'INSERT/UPDATE a livello DB.
+const DRONE_STATUSES = ['available', 'in_use', 'maintenance'];
+
+const hasField = (body, field) => Object.prototype.hasOwnProperty.call(body, field);
+
+// Il model Mission appartiene alla parte missions della console ops: lo
+// risolviamo in modo tollerante (registrato in sequelize.models oppure require
+// del file). Se non esiste ancora — o la sua tabella non è sincronizzata — la
+// lettura del dettaglio drone resta valida e activeMission vale null.
+const resolveMissionModel = () => {
+  if (sequelize.models && sequelize.models.Mission) return sequelize.models.Mission;
+  try {
+    const missionModule = require('../models/mission');
+    const Mission = missionModule && (missionModule.Mission || missionModule);
+    return Mission && typeof Mission.findOne === 'function' ? Mission : null;
+  } catch (_error) {
+    return null;
+  }
+};
+
+const findActiveMissionForDrone = async (drone) => {
+  const Mission = resolveMissionModel();
+  if (!Mission) return null;
+  try {
+    return await Mission.findOne({ where: { droneId: drone.id, status: 'active' } });
+  } catch (error) {
+    logger.warn(`Active mission lookup failed for drone ${drone.id}: ${error.message}`);
+    return null;
+  }
+};
 
 // Cervello "Bot Padre": legge i dati dei droni, li analizza con l'AI (Gemini)
 // e rimanda indietro le indicazioni ai droni. L'analisi AI degrada con grazia
@@ -57,23 +90,75 @@ const dispatchToDrones = (analysis, drones) => {
   return { dispatched: drones.length, published, broker: published > 0 };
 };
 
-// Add a new drone
-const addDrone = async (req, res) => {
-  await check('name', 'Name is required').notEmpty().run(req);
-  await check('model', 'Model is required').notEmpty().run(req);
-  await check('status', 'Status is required').notEmpty().run(req);
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
-  }
-
+// Add a new drone. Il model Sequelize NON ha `name`: l'identità operativa è
+// `identifier` (id dispositivo usato nei topic MQTT), il tipo è `model`.
+// Accettiamo anche status/areaId/payloadCapacity, validandoli prima del DB.
+const addDrone = async (req, res, next) => {
   try {
-    const { name, model, status } = req.body;
-    const drone = await Drone.create({ name, model, status });
-    res.status(201).json(drone);
+    const body = req.body || {};
+    const model = typeof body.model === 'string' ? body.model.trim() : '';
+    if (!model) {
+      return res.status(400).json({ error: 'model is required' });
+    }
+    if (hasField(body, 'status') && !DRONE_STATUSES.includes(body.status)) {
+      return res.status(400).json({ error: `status must be one of: ${DRONE_STATUSES.join(', ')}` });
+    }
+
+    const droneData = { model };
+
+    if (hasField(body, 'identifier')) {
+      if (body.identifier !== null && typeof body.identifier !== 'string') {
+        return res.status(400).json({ error: 'identifier must be a string' });
+      }
+      const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : null;
+      if (identifier) {
+        const existing = await Drone.findOne({ where: { identifier } });
+        if (existing) {
+          return res.status(409).json({ error: 'identifier already exists' });
+        }
+        droneData.identifier = identifier;
+      }
+    }
+
+    if (hasField(body, 'status')) {
+      droneData.status = body.status;
+    }
+
+    if (hasField(body, 'areaId')) {
+      if (body.areaId === null || body.areaId === '') {
+        droneData.areaId = null;
+      } else {
+        const areaId = Number(body.areaId);
+        if (!Number.isInteger(areaId) || areaId <= 0) {
+          return res.status(400).json({ error: 'areaId must be a positive integer' });
+        }
+        droneData.areaId = areaId;
+      }
+    }
+
+    if (hasField(body, 'payloadCapacity')) {
+      const payloadCapacity = Number(body.payloadCapacity);
+      if (!Number.isFinite(payloadCapacity) || payloadCapacity < 0) {
+        return res.status(400).json({ error: 'payloadCapacity must be a non-negative number' });
+      }
+      droneData.payloadCapacity = payloadCapacity;
+    }
+
+    const drone = await Drone.create(droneData);
+    await auditService.record({
+      req,
+      action: 'drone.create',
+      entity: 'drone',
+      entityId: drone.id,
+      detail: { model: drone.model, identifier: drone.identifier, status: drone.status },
+    });
+    return res.status(201).json(drone);
   } catch (error) {
-    logger.error('Error adding drone:', error);
-    res.status(500).json({ error: 'Failed to add drone' });
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      return res.status(409).json({ error: 'identifier already exists' });
+    }
+    logger.error(`Error adding drone: ${error.message}`);
+    return next(error);
   }
 };
 
@@ -85,6 +170,150 @@ const getDrones = async (req, res) => {
   } catch (error) {
     logger.error('Error fetching drones:', error);
     res.status(500).json({ error: 'Failed to fetch drones' });
+  }
+};
+
+// Dettaglio per la console ops: drone + ultime 20 letture DroneData +
+// missione attiva (se il model Mission è disponibile) + incendio assegnato.
+const getDroneById = async (req, res, next) => {
+  const { id } = req.params;
+  try {
+    const drone = await Drone.findByPk(id);
+    if (!drone) {
+      return res.status(404).json({ error: 'Drone not found' });
+    }
+
+    // La telemetria MQTT è indicizzata sull'identifier del dispositivo; per i
+    // droni senza identifier (creati a mano) ricadiamo sulla PK come stringa.
+    const telemetryDroneId = drone.identifier || String(drone.id);
+    const [telemetry, activeMission, assignedFire] = await Promise.all([
+      DroneData.findAll({
+        where: { droneId: telemetryDroneId },
+        order: [['timestamp', 'DESC']],
+        limit: 20,
+      }),
+      findActiveMissionForDrone(drone),
+      drone.fireEventId ? FireIncident.findByPk(drone.fireEventId) : Promise.resolve(null),
+    ]);
+
+    return res.json({ drone, telemetry, activeMission, assignedFire });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+// PATCH /drones/:id — anagrafica e stato operativo del drone. batteryLevel è
+// volutamente ignorato: lo aggiorna solo la telemetria (updateDroneStatus).
+const updateDrone = async (req, res, next) => {
+  const { id } = req.params;
+  try {
+    const drone = await Drone.findByPk(id);
+    if (!drone) {
+      return res.status(404).json({ error: 'Drone not found' });
+    }
+
+    const body = req.body || {};
+    const updates = {};
+
+    if (hasField(body, 'model')) {
+      const model = typeof body.model === 'string' ? body.model.trim() : '';
+      if (!model) {
+        return res.status(400).json({ error: 'model must be a non-empty string' });
+      }
+      updates.model = model;
+    }
+
+    if (hasField(body, 'status')) {
+      if (!DRONE_STATUSES.includes(body.status)) {
+        return res.status(400).json({ error: `status must be one of: ${DRONE_STATUSES.join(', ')}` });
+      }
+      updates.status = body.status;
+    }
+
+    if (hasField(body, 'payloadCapacity')) {
+      const payloadCapacity = Number(body.payloadCapacity);
+      if (!Number.isFinite(payloadCapacity) || payloadCapacity < 0) {
+        return res.status(400).json({ error: 'payloadCapacity must be a non-negative number' });
+      }
+      updates.payloadCapacity = payloadCapacity;
+    }
+
+    if (hasField(body, 'areaId')) {
+      if (body.areaId === null || body.areaId === '') {
+        updates.areaId = null;
+      } else {
+        const areaId = Number(body.areaId);
+        if (!Number.isInteger(areaId) || areaId <= 0) {
+          return res.status(400).json({ error: 'areaId must be a positive integer' });
+        }
+        updates.areaId = areaId;
+      }
+    }
+
+    if (hasField(body, 'identifier')) {
+      if (body.identifier !== null && typeof body.identifier !== 'string') {
+        return res.status(400).json({ error: 'identifier must be a string' });
+      }
+      const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : null;
+      if (identifier) {
+        const existing = await Drone.findOne({
+          where: { identifier, id: { [Op.ne]: drone.id } },
+        });
+        if (existing) {
+          return res.status(409).json({ error: 'identifier already exists' });
+        }
+      }
+      updates.identifier = identifier || null;
+    }
+
+    // body.batteryLevel non viene mai copiato in `updates`.
+    await drone.update(updates);
+    realtime.emitDroneUpdate(drone);
+    await auditService.record({
+      req,
+      action: 'drone.update',
+      entity: 'drone',
+      entityId: drone.id,
+      detail: updates,
+    });
+    return res.json({ drone });
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      return res.status(409).json({ error: 'identifier already exists' });
+    }
+    return next(error);
+  }
+};
+
+// DELETE /drones/:id — solo admin (il gate ruolo è nella route). Un drone
+// impegnato in un incendio o in una missione attiva non è cancellabile.
+const deleteDrone = async (req, res, next) => {
+  const { id } = req.params;
+  try {
+    const drone = await Drone.findByPk(id);
+    if (!drone) {
+      return res.status(404).json({ error: 'Drone not found' });
+    }
+    if (drone.fireEventId) {
+      return res.status(409).json({ error: 'Drone is assigned to a fire event' });
+    }
+    const activeMission = await findActiveMissionForDrone(drone);
+    if (activeMission) {
+      return res.status(409).json({ error: 'Drone has an active mission' });
+    }
+
+    const snapshot = { model: drone.model, identifier: drone.identifier };
+    await drone.destroy();
+    await auditService.record({
+      req,
+      action: 'drone.delete',
+      entity: 'drone',
+      entityId: id,
+      detail: snapshot,
+    });
+    return res.json({ message: 'Drone deleted successfully' });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -225,6 +454,13 @@ const releaseExtinguishingAgent = async (req, res, next) => {
     // Se il drone era assegnato a un incendio, lo sgancio chiude il ciclo di
     // vita: incendio -> extinguished, drone libero per la prossima missione.
     const resolvedFire = await fireWorkflow.resolveFireOnAgentRelease(drone);
+    await auditService.record({
+      req,
+      action: 'drone.release',
+      entity: 'drone',
+      entityId: drone.id,
+      detail: { amount, target, remainingPayload: drone.payloadCapacity, resolvedFireEventId: resolvedFire ? resolvedFire.id : null },
+    });
     res.json({
       message: 'Extinguishing agent released successfully',
       remainingPayload: drone.payloadCapacity,
@@ -254,6 +490,13 @@ const sendMission = async (req, res, next) => {
       return res.status(400).json({ error: 'waypoints must be a non-empty array' });
     }
     const published = iotGateway.sendMission(drone, waypoints);
+    await auditService.record({
+      req,
+      action: 'drone.mission',
+      entity: 'drone',
+      entityId: drone.id,
+      detail: { waypoints: waypoints.length, published },
+    });
     res.status(202).json({ message: 'Mission queued', droneId: drone.id, waypoints: waypoints.length, published });
   } catch (error) {
     next(error);
@@ -273,6 +516,13 @@ const sendCommand = async (req, res, next) => {
       return res.status(404).json({ error: 'Drone not found' });
     }
     const published = iotGateway.sendCommand(drone, { type, ...params });
+    await auditService.record({
+      req,
+      action: 'drone.command',
+      entity: 'drone',
+      entityId: drone.id,
+      detail: { type, params, published },
+    });
     res.status(202).json({ message: 'Command queued', droneId: drone.id, type, published });
   } catch (error) {
     next(error);
@@ -282,6 +532,9 @@ const sendCommand = async (req, res, next) => {
 module.exports = {
   addDrone,
   getDrones,
+  getDroneById,
+  updateDrone,
+  deleteDrone,
   assignDronesToFires,
   updateDroneStatus,
   getRealtimeData,

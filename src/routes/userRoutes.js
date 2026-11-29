@@ -4,6 +4,7 @@ const bcrypt = require('bcrypt');
 const { body } = require('express-validator');
 const { validate } = require('../middleware/validator');
 const User = require('../models/user');
+const auditService = require('../services/auditService');
 
 // Nasconde l'hash della password prima di rispondere (create/update
 // restituivano l'intera riga, incluso il campo password).
@@ -56,6 +57,13 @@ router.post('/', validate(adminCreateValidations), async (req, res) => {
     // salvata (e restituita!) in chiaro creando l'utente da questa route.
     const hashedPassword = password ? await bcrypt.hash(password, 10) : undefined;
     const user = await User.create({ ...rest, password: hashedPassword });
+    await auditService.record({
+      req,
+      action: 'user.create',
+      entity: 'user',
+      entityId: user.id,
+      detail: { username: user.username, role: user.role },
+    });
     res.status(201).json(sanitize(user));
   } catch (err) {
     res.status(400).json({ message: err.message });
@@ -80,6 +88,13 @@ router.put('/:id', validate(adminUpdateValidations), async (req, res) => {
       const { password, id, ...rest } = req.body;
       const update = password ? { ...rest, password: await bcrypt.hash(password, 10) } : rest;
       await user.update(update);
+      await auditService.record({
+        req,
+        action: 'user.update',
+        entity: 'user',
+        entityId: user.id,
+        detail: { username: user.username, role: user.role, passwordChanged: Boolean(password) },
+      });
       res.json(sanitize(user));
     } else {
       res.status(404).json({ message: 'User not found' });
@@ -94,7 +109,15 @@ router.delete('/:id', async (req, res) => {
   try {
     const user = await User.findByPk(req.params.id);
     if (user) {
+      const snapshot = { username: user.username, role: user.role };
       await user.destroy();
+      await auditService.record({
+        req,
+        action: 'user.delete',
+        entity: 'user',
+        entityId: req.params.id,
+        detail: snapshot,
+      });
       res.json({ message: 'User deleted' });
     } else {
       res.status(404).json({ message: 'User not found' });

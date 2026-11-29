@@ -6,6 +6,7 @@ const { analyzeData } = require('../services/geminiService');
 const fireWorkflow = require('../services/fireWorkflowService');
 const fireSpreadService = require('../services/fireSpreadService');
 const fireBriefingService = require('../services/fireBriefingService');
+const auditService = require('../services/auditService');
 // check/validationResult erano USATI in createFireEvent/addFireEvent ma mai
 // importati: ogni chiamata lanciava ReferenceError. Import aggiunto qui.
 const { check, validationResult } = require('express-validator');
@@ -313,6 +314,18 @@ const assignDronesToFires = async (req, res, next) => {
 const detectAndDispatch = async (req, res) => {
   try {
     const result = await fireWorkflow.detectAndDispatch(req.body);
+    await auditService.record({
+      req,
+      action: 'fire.detect',
+      entity: 'FireEvent',
+      entityId: result.fireEvent.id,
+      detail: {
+        location: result.fireEvent.location,
+        severity: result.fireEvent.severity,
+        assignedDroneId: result.assignedDrone ? result.assignedDrone.id : null,
+        dispatched: result.dispatched,
+      },
+    });
     res.status(201).json(result);
   } catch (error) {
     logger.warn(`detectAndDispatch rejected: ${error.message}`);
@@ -343,6 +356,13 @@ const getFireSpreadEstimate = async (req, res) => {
 const getFireBriefing = async (req, res) => {
   try {
     const { context, briefing } = await fireBriefingService.generateBriefing(req.params.id);
+    await auditService.record({
+      req,
+      action: 'fire.briefing',
+      entity: 'FireEvent',
+      entityId: context.fireEvent.id,
+      detail: { characters: typeof briefing === 'string' ? briefing.length : null },
+    });
     res.json({
       fireEventId: context.fireEvent.id,
       spread: context.spread,

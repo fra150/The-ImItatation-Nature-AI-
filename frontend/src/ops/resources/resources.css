@@ -1,0 +1,128 @@
+/* Stili specifici della pagina Risorse — le classi comuni restano in ops.css. */
+
+.ops-res-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ops-res-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ops-res-notice.is-ok {
+  color: #86efac;
+  border-color: #166534;
+  background: rgba(22, 101, 52, 0.2);
+}
+.ops-res-notice.is-error {
+  color: #fca5a5;
+  border-color: #7f1d1d;
+  background: rgba(127, 29, 29, 0.25);
+}
+.ops-res-notice-close {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.ops-modal.ops-res-modal-wide {
+  width: min(820px, 100%);
+}
+.ops-res-modal-subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ops-res-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ops-res-form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+}
+.ops-res-form-section:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+.ops-res-form-section h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ops-res-field-wide {
+  grid-column: 1 / -1;
+}
+.ops-res-field-error {
+  color: #fca5a5;
+  font-size: 11px;
+}
+.ops-res-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+.ops-res-confirm-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.ops-table th.ops-res-actions-col {
+  text-align: right;
+}
+.ops-res-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ops-res-nowrap {
+  white-space: nowrap;
+}
+.ops-res-description {
+  max-width: 360px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ops-res-self {
+  margin-left: 7px;
+}
+.ops-res-state-action,
+.ops-res-empty-action {
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .ops-res-row-actions {
+    justify-content: flex-start;
+  }
+  .ops-res-description {
+    max-width: none;
+  }
+}

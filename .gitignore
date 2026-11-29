@@ -46,7 +46,7 @@ jspm_packages/
 
 # Snowpack dependency directory (https://snowpack.dev/)
 web_modules/
-
+filemd/
 # TypeScript cache
 *.tsbuildinfo
 
@@ -159,3 +159,8 @@ CODE_OF_CONDUCT.md
 REFACTORING_PLAN.md
 *.local.*
 .gstack/
+
+# TODO / handoff interno del team — MAI su git (richiesto da Francesco)
+cosa fare.md
+diario02.md
+.claude/

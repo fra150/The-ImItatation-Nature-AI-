@@ -6,6 +6,7 @@ const User = require('../models/user');
 const RefreshToken = require('../models/refreshToken');
 const environment = require('../config/environment');
 const logger = require('../utils/logger');
+const auditService = require('../services/auditService');
 
 // Access token: breve (stateless, non revocabile finché non scade). Refresh
 // token: lungo ma REVOCABILE (riga a DB) — è lui il vero meccanismo di sessione;
@@ -16,7 +17,14 @@ const REFRESH_TOKEN_TTL_DAYS = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 7);
 const hashToken = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
 
 function signAccessToken(user) {
-  return jwt.sign({ id: user.id, role: user.role }, environment.jwtSecret, { expiresIn: ACCESS_TOKEN_TTL });
+  // `username` nel payload serve solo all'audit log (attore leggibile senza
+  // una query per richiesta). I token emessi prima di questo campo restano
+  // validi: `req.userUsername` sarà semplicemente undefined.
+  return jwt.sign(
+    { id: user.id, role: user.role, username: user.username },
+    environment.jwtSecret,
+    { expiresIn: ACCESS_TOKEN_TTL },
+  );
 }
 
 async function issueRefreshToken(userId) {
@@ -69,6 +77,18 @@ const login = async (req, res) => {
 
     const token = signAccessToken(user);
     const refreshToken = await issueRefreshToken(user.id);
+
+    // Contesto attore per l'audit (la login non passa da middleware/auth).
+    req.userId = user.id;
+    req.userRole = user.role;
+    req.userUsername = user.username;
+    await auditService.record({
+      req,
+      action: 'auth.login',
+      entity: 'user',
+      entityId: user.id,
+      detail: { username: user.username },
+    });
 
     return res.json({
       token,
@@ -132,12 +152,23 @@ const refresh = async (req, res) => {
 const logout = async (req, res) => {
   try {
     const { refreshToken } = req.body || {};
+    let userId = null;
     if (refreshToken) {
+      const record = await RefreshToken.findOne({ where: { tokenHash: hashToken(refreshToken) } });
+      userId = record ? record.userId : null;
       await RefreshToken.update(
         { revokedAt: new Date() },
         { where: { tokenHash: hashToken(refreshToken), revokedAt: { [Op.is]: null } } },
       );
     }
+    req.userId = userId;
+    await auditService.record({
+      req,
+      action: 'auth.logout',
+      entity: 'user',
+      entityId: userId,
+      detail: { revoked: Boolean(refreshToken) },
+    });
     return res.status(200).json({ message: 'Logout successful.' });
   } catch (error) {
     logger.error(`Error logging out: ${error.message}`);

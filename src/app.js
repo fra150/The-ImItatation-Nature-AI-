@@ -23,6 +23,10 @@ const geminiRoutes = require('./routes/geminiRoutes');
 const forestRoutes = require('./routes/forestRoutes');
 const weatherDataRoutes = require('./routes/weatherDataRoutes');
 const userRoutes = require('./routes/userRoutes');
+const auditRoutes = require('./routes/auditRoutes');
+const opsRoutes = require('./routes/opsRoutes');
+const missionRoutes = require('./routes/missionRoutes');
+const incidentRoutes = require('./routes/incidentRoutes');
 
 // ============================================================
 // Middleware globali
@@ -72,6 +76,10 @@ const protectMutations = (req, res, next) =>
   isMutation(req) ? auth(req, res, () => requireRole('admin', 'operator')(req, res, next)) : next();
 const requireAdminMutations = (req, res, next) =>
   isMutation(req) ? requireRole('admin')(req, res, next) : next(); // req.userRole già impostato da `auth` a monte
+// Variante per router montati SEMPRE dietro `auth`: evita la doppia verifica
+// del JWT che `protectMutations` farebbe sulle mutazioni.
+const requireOperatorMutations = (req, res, next) =>
+  isMutation(req) ? requireRole('admin', 'operator')(req, res, next) : next();
 
 app.use('/auth', authRoutes);
 app.use('/sensors', protectMutations, sensorRoutes);
@@ -80,6 +88,10 @@ app.use('/gemini', protectMutations, geminiRoutes);
 app.use('/api/fire-events', protectMutations, fireEventRoutes);
 app.use('/api/weather', protectMutations, weatherDataRoutes);
 app.use('/api/users', auth, requireAdminMutations, userRoutes); // lista utenti sensibile -> auth su tutto, mutazioni -> admin
+app.use('/api/audit', auth, requireRole('admin'), auditRoutes); // registro audit: sola lettura, admin-only
+app.use('/api/ops', auth, opsRoutes); // aggregati console operativa: JWT su tutte le GET
+app.use('/api/missions', auth, requireOperatorMutations, missionRoutes); // missioni: lettura autenticata, mutazioni operator+
+app.use('/api/incidents', auth, requireOperatorMutations, incidentRoutes); // incidenti: lettura autenticata, mutazioni operator+
 app.use('/api/areas', protectMutations, areaRoutes);
 app.use('/api/classify', protectMutations, require('./routes/classificationRoutes'));
 // forestRoutes è montato sul prefisso condiviso '/api': va registrato DOPO le

@@ -1,0 +1,262 @@
+/* ============================================================
+   Incidenti — stili specifici delle pagine lista/dettaglio.
+   Le classi ops-* comuni restano in ops.css (non modificato).
+   ============================================================ */
+
+.incident-back {
+  display: inline-block;
+  margin-bottom: 6px;
+  color: var(--accent-2);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.incident-back:hover { text-decoration: underline; }
+
+.incident-coords {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.incident-mission-count {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.incident-filter-search {
+  flex: 1 1 240px;
+  max-width: 380px;
+}
+
+.incident-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #166534;
+  border-radius: 10px;
+  background: rgba(22, 101, 52, 0.2);
+  color: #bbf7d0;
+  font-size: 13px;
+}
+.incident-notice.is-warn {
+  border-color: #92400e;
+  background: rgba(146, 64, 14, 0.2);
+  color: #fde68a;
+}
+.incident-notice .ops-btn {
+  padding: 2px 7px;
+  font-size: 12px;
+}
+
+.incident-empty-actions { margin-top: 10px; }
+
+.incident-detail-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* --- Scheda / meta --- */
+.incident-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+}
+.incident-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13px;
+}
+.incident-meta-item strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.incident-description {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- Mini mappa --- */
+.ops-mini-map.incident-map-frame { height: 320px; }
+.incident-map-canvas {
+  width: 100%;
+  height: 100%;
+  background: var(--panel-2);
+}
+.incident-map-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.incident-map-marker {
+  background: transparent;
+  border: 0;
+}
+.incident-map-marker > span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #fca5a5;
+  background: rgba(127, 29, 29, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  font-size: 15px;
+  line-height: 1;
+}
+.incident-map-marker-drone > span {
+  width: 26px;
+  height: 26px;
+  border-color: #93c5fd;
+  background: rgba(30, 58, 138, 0.92);
+  font-size: 13px;
+}
+
+/* --- Timeline --- */
+.incident-timeline-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.incident-timeline-detail {
+  margin: 5px 0 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  opacity: 0.88;
+  overflow-wrap: anywhere;
+}
+
+/* --- Droni assegnati --- */
+.incident-drone-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.incident-drone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 12px;
+}
+.incident-drone-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.incident-drone-title {
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.incident-drone-sub {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.incident-drone-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.incident-drone-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.incident-drone-links .ops-btn {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.incident-drone-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.incident-drone-actions .ops-btn {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+/* --- Azioni incidente --- */
+.incident-action-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.incident-action-block h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+.incident-action-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.incident-action-row .ops-field {
+  flex: 1 1 170px;
+}
+.incident-briefing {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- Modal --- */
+.ops-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.incident-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.incident-release-target {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .ops-mini-map.incident-map-frame { height: 260px; }
+  .incident-drone-grid { grid-template-columns: 1fr; }
+  .incident-action-row { flex-direction: column; align-items: stretch; }
+  .incident-filter-search { max-width: none; }
+  .incident-modal-actions { justify-content: stretch; }
+  .incident-modal-actions .ops-btn { flex: 1 1 140px; }
+}

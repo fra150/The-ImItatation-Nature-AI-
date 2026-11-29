@@ -7,6 +7,30 @@ const { createCompositeImage } = require('../services/classificationService/data
 const { evaluateAccuracy } = require('../services/classificationService/accuracyEvaluation');
 const { exportClassifier } = require('../services/classificationService/classifierExport');
 
+const SENSOR_TYPES = [
+  'thermal',
+  'smoke',
+  'gas',
+  'lidar',
+  'motion',
+  'light',
+  'proximity',
+  'vibration',
+  'position',
+  'biometric',
+  'level',
+  'seismic',
+  'magnetic',
+];
+const SENSOR_STATUSES = ['active', 'inactive', 'error'];
+
+// AreaId arriva come "AreaId" (model Sequelize) o "areaId" (form): normalizza.
+const parseAreaId = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 // Function to classify a fire event (These examples can be modified as needed)
 const classifysensorController = async (req, res) => {
   const { startDate, endDate, points, label } = req.body;
@@ -84,6 +108,8 @@ const createSensor = async (req, res) => {
     location,
     status,
     softwareVersion,
+    AreaId,
+    areaId,
   } = req.body;
 
   try {
@@ -99,6 +125,7 @@ const createSensor = async (req, res) => {
       location,
       status,
       softwareVersion,
+      AreaId: parseAreaId(AreaId !== undefined ? AreaId : areaId),
     });
     res.status(201).json({ message: 'Sensor created successfully', sensor });
   } catch (error) {
@@ -120,14 +147,40 @@ const updateSensor = async (req, res) => {
   }
   try {
     const { id } = req.params;
-    const { type, location, status } = req.body;
+    const body = req.body || {};
     const sensor = await Sensor.findByPk(id);
     if (!sensor) {
       return res.status(404).json({ error: 'Sensor not found' });
     }
-    sensor.type = type;
-    sensor.location = location;
-    sensor.status = status;
+
+    if (body.type !== undefined && !SENSOR_TYPES.includes(body.type)) {
+      return res.status(400).json({ error: `type must be one of: ${SENSOR_TYPES.join(', ')}` });
+    }
+    if (body.status !== undefined && !SENSOR_STATUSES.includes(body.status)) {
+      return res.status(400).json({ error: `status must be one of: ${SENSOR_STATUSES.join(', ')}` });
+    }
+
+    // Whitelist: niente aggiornamenti arbitrari dal body.
+    const fields = [
+      'type',
+      'name',
+      'description',
+      'manufacturer',
+      'model',
+      'serialNumber',
+      'firmwareVersion',
+      'hardwareVersion',
+      'softwareVersion',
+      'location',
+      'status',
+    ];
+    for (const field of fields) {
+      if (body[field] !== undefined) sensor[field] = body[field];
+    }
+    if (body.AreaId !== undefined || body.areaId !== undefined) {
+      sensor.AreaId = parseAreaId(body.AreaId !== undefined ? body.AreaId : body.areaId);
+    }
+
     await sensor.save();
     res.json({ message: 'Sensor updated successfully', sensor });
   } catch (error) {

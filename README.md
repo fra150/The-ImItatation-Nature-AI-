@@ -23,9 +23,9 @@ Forest fires cause irreparable environmental damage, endanger lives, and release
 
 ## What Actually Works Today
 
-This is a real, running system — not a mockup. Everything below is backed by an automated test suite (`npm test`, 70+ tests) and has been manually verified end-to-end.
+This is a real, running system — not a mockup. Everything below is backed by an automated test suite (`npm test`, 159 tests) and a GitHub Actions CI pipeline that runs the backend suite and the frontend production build on every push and pull request.
 
-- **Backend (Node/Express + Sequelize)**: JWT auth (register/login, protected mutations), a real database (SQLite by default, zero setup; MySQL for production), and a full CRUD surface for areas, sensors, drones, fire events, weather and forest data.
+- **Backend (Node/Express + Sequelize)**: JWT auth with revocable refresh tokens, role-based access control (`admin`, `operator`, `viewer`), an append-only audit log, a real database (SQLite by default, zero setup; MySQL for production), and a full CRUD surface for areas, sensors, drones, fire events, missions, incidents, weather and forest data.
 - **Google Earth Engine — live**: 5 endpoints serve real satellite imagery from a service account: forest-change detection (Hansen dataset), ERA5 temperature, RTMA wind, and supervised/unsupervised land-cover classification.
 - **Fire → drone dispatch pipeline**: detecting a fire (`POST /api/fire-events/detect`, or automatically from a sensor reading over threshold) creates a `FireEvent` and dispatches the nearest *available* drone by real GPS distance. Releasing the extinguishing agent closes the loop: the fire is marked extinguished and the drone is freed for its next mission.
 - **Real-time (Socket.io, JWT-protected)**: the dashboard updates live — drone telemetry, new fires, dispatches, and resolutions — with no polling or page reloads.
@@ -33,6 +33,8 @@ This is a real, running system — not a mockup. Everything below is backed by a
 - **Connection health**: the gateway tracks WiFi/radio signal strength (RSSI), link quality, and latency per drone; a backend watchdog automatically marks a drone offline if its telemetry goes silent, and raises a weak-signal alert when the link degrades — because a real radio link drops without asking permission.
 - **A virtual drone (SITL)**: `scripts/virtualDrone.js` speaks the *exact* protocol a physical drone will — it simulates real flight (GPS chasing waypoints, battery drain, low-battery return-to-home) and real link physics (signal degrading with distance from base). It lets you fly and demo the entire system with zero hardware; the physical drone is a drop-in replacement.
 - **Frontend (React + Vite)**: a login-gated dashboard with a live Leaflet map (areas, sensors, drones, fires), an Earth Engine panel, and a real-time connection indicator.
+- **Operations console (`/ops`)**: the firefighter-facing backoffice. Situazione (KPIs and alerts), Incidenti (list, detail, timeline, dispatch, printable report), Flotta (CRUD, telemetry, commands, agent release), Missioni (list and map-based waypoint planner), Risorse (areas, sensors, users) and Report/Audit (admin-only audit log, incident reports, CSV export). Mutations are role-gated and every important action is written to the audit log.
+- **AI incident briefing and fire-spread estimate**: Gemini-backed briefing (`POST /api/fire-events/:id/briefing`) and a wind-driven spread endpoint (`GET /api/fire-events/:id/spread`), both shown in the incident detail page and degrading gracefully when external services are not configured.
 
 ## Architecture
 
@@ -85,7 +87,15 @@ npm install
 npm run dev   # http://localhost:5173
 ```
 
-Demo login (after `npm run seed`): `francesco` / `Password123!`
+Demo login (after `npm run seed`): `francesco` / `Password123!`. The operations console is at `http://localhost:5173/ops`.
+
+Seeded roles:
+
+| User | Role | Access |
+|------|------|--------|
+| `francesco` | `admin` | Everything, including users and audit log |
+| `operatore1` | `operator` | Incidents, drones, missions, areas and sensors |
+| `osservatore1` | `viewer` | Read-only console |
 
 ### Full IoT demo (backend + broker + virtual drone)
 
@@ -99,19 +109,19 @@ Then send it a mission (`POST /drones/:id/mission` with a JWT and a list of wayp
 
 ## Limitations & Honest Status
 
-- **AI is real but scoped, not science fiction.** Gemini (`GEMINI_API_KEY`) powers text analysis/chat; it is not a deep-reinforcement-learning or graph-neural-network system. Fire-spread prediction and AI-generated incident briefings are on the roadmap, not built yet.
+- **AI is real but scoped, not science fiction.** Gemini (`GEMINI_API_KEY`) powers text analysis/chat, incident briefings and fire-spread context; it is not a deep-reinforcement-learning or graph-neural-network system. Briefing and spread quality depend on the configured key and on the data available for the incident.
 - **Image classification (TensorFlow.js) does not currently load** on this environment's Node version (native binding issue with `@tensorflow/tfjs-node`) — the training/classification code paths exist but are inactive until that's resolved.
 - **No physical drone hardware is wired up yet.** The MQTT protocol, telemetry model, and dispatch logic are complete and hardware-agnostic; a physical fleet (DJI Cloud API or MAVLink/Pixhawk) still needs a bridge implementation — see Roadmap.
 - **Fire lifecycle is intentionally simplified**: any successful extinguishing-agent release on an assigned drone closes the fire. This models the demo at incident granularity, not a water-volume-vs-fire-size physics simulation.
-- **Single-tenant, single role.** There is no RBAC or multi-tenancy yet — every authenticated user has the same permissions.
+- **Single-tenant.** RBAC is implemented (`admin`, `operator`, `viewer`), but there is no organization/multi-tenant isolation yet: all users share one fleet and one data set.
 - **Video feed is not live.** The realtime data endpoint returns a placeholder video URL; RTSP-to-browser streaming is not implemented.
 
 ## Roadmap
 
 1. **Physical drone hardware** — pick DJI Cloud API (MQTT-native, works with DJI Dock) or MAVLink (Pixhawk/PX4 + a companion-computer bridge), then wire real telemetry/commands through the existing gateway.
-2. **AI briefings** — a Gemini-generated incident summary (satellite + weather + sensor + drone data) and a wind-driven fire-spread estimate, shown as a map overlay.
-3. **SaaS hardening** — RBAC (admin/operator/viewer), multi-tenancy, refresh tokens, per-organization drone fleets.
-4. **Frontend depth** — a fire detail page, incident history, PDF/CSV export, and an in-dashboard drone command UI (today it's API-only).
+2. **Production hardening** — Helmet/CSP, refresh tokens in HttpOnly cookies, strict rate limiting on login/refresh, and structured log retention for the audit trail.
+3. **Multi-tenancy** — per-organization fleets, users and data isolation on top of the existing RBAC.
+4. **Field depth** — offline-first console for unstable radio coverage, live video, and richer mission planning (geofences, no-fly zones, battery-aware routing).
 
 ## Contacts
 

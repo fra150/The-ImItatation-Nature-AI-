@@ -7,6 +7,8 @@ const FireEvent = require('./fireEvents');
 const User = require('./user');
 const RefreshToken = require('./refreshToken');
 const WeatherData = require('./weatherData');
+const AuditLog = require('./auditLog');
+const Mission = require('./mission');
 
 // Associazioni pulite e coerenti (ogni relazione definita UNA volta, con un
 // foreignKey unico — niente colonne duplicate). I foreignKey combaciano con le
@@ -34,6 +36,13 @@ Drone.belongsTo(FireEvent, { foreignKey: 'fireEventId' });
 Sensor.hasMany(FireEvent, { foreignKey: 'detectedBySensorId' });
 FireEvent.belongsTo(Sensor, { foreignKey: 'detectedBySensorId' });
 
+// Mission N—1 Drone / FireEvent (piani di volo della console ops)
+Drone.hasMany(Mission, { foreignKey: 'droneId' });
+Mission.belongsTo(Drone, { foreignKey: 'droneId' });
+
+FireEvent.hasMany(Mission, { foreignKey: 'fireEventId' });
+Mission.belongsTo(FireEvent, { foreignKey: 'fireEventId' });
+
 // User 1—N RefreshToken (sessioni di refresh revocabili)
 User.hasMany(RefreshToken, { foreignKey: 'userId' });
 RefreshToken.belongsTo(User, { foreignKey: 'userId' });
@@ -47,4 +56,6 @@ module.exports = {
   User,
   RefreshToken,
   WeatherData,
+  AuditLog,
+  Mission,
 };

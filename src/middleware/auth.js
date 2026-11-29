@@ -22,6 +22,7 @@ module.exports = (req, res, next) => {
     }
     req.userId = decoded.id;
     req.userRole = decoded.role;
+    req.userUsername = decoded.username || null;
     next();
   });
 };

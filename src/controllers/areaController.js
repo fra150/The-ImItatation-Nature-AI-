@@ -96,6 +96,11 @@ const validateAreaData = [
     .isFloat({ min: -180, max: 180 })
     .withMessage('Longitude must be a decimal number between -180 and 180')
     .optional(),
+  body('description').optional().isString().withMessage('Description must be a string'),
+  body('riskLevel')
+    .optional()
+    .isIn(['low', 'medium', 'high'])
+    .withMessage('Risk level must be one of: low, medium, high'),
   body('sensorIds').isArray().withMessage('Sensor IDs must be an array').optional(),
   body('sensorIds.*').isInt().withMessage('Each sensor ID must be an integer').optional(),
 ];
@@ -122,7 +127,7 @@ const createArea = async (req, res) => {
     return res.status(400).json({ errors: errors.array() });
   }
   try {
-    const { name, dimensions, location, sensorIds } = req.body;
+    const { name, dimensions, location, description, riskLevel, sensorIds } = req.body;
     // Check if an area with the same name already exists
     const existingArea = await Area.findOne({ where: { name } });
     if (existingArea) {
@@ -130,8 +135,10 @@ const createArea = async (req, res) => {
     }
     const newArea = await Area.create({
       name,
-      dimensions,
+      dimensions, // non è una colonna del model: Sequelize lo ignora (retrocompatibilità)
       location,
+      description: description ?? null,
+      riskLevel: riskLevel || 'low',
     });
     // Associate sensors with the area
     if (sensorIds && sensorIds.length > 0) {
@@ -194,16 +201,15 @@ const updateArea = async (req, res) => {
   }
   try {
     const { id } = req.params;
-    const { name, dimensions, location, sensorIds } = req.body;
+    const { name, dimensions, location, description, riskLevel, sensorIds } = req.body;
     const area = await Area.findByPk(id);
     if (!area) {
       return res.status(404).json({ error: 'Area not found' });
     }
-    await area.update({
-      name,
-      dimensions,
-      location,
-    });
+    const changes = { name, dimensions, location };
+    if (description !== undefined) changes.description = description;
+    if (riskLevel !== undefined) changes.riskLevel = riskLevel;
+    await area.update(changes);
     // Update sensor association
     if (sensorIds) {
       const sensors = await Sensor.findAll({
@@ -247,9 +253,15 @@ const deleteArea = async (req, res) => {
 const planResourcesForArea = async (area) => {
   try {
     // Implement here the logic to assign drones to the area
-    // This is just a simplified example
+    // This is just a simplified example. `dimensions` non è una colonna del
+    // model Area: se manca (sempre, oggi) la pianificazione viene saltata
+    // invece di far fallire il calcolo dentro il catch.
+    const dimensions = area.dimensions;
+    if (!dimensions || !Number.isFinite(Number(dimensions.width)) || !Number.isFinite(Number(dimensions.length))) {
+      return;
+    }
     const availableDrones = await Drone.findAll({ where: { status: 'available' } });
-    const droneCount = Math.ceil((area.dimensions.width * area.dimensions.length) / 1000000); // 1 drone per km²
+    const droneCount = Math.ceil((dimensions.width * dimensions.length) / 1000000); // 1 drone per km²
     const assignedDrones = availableDrones.slice(0, droneCount);
 
     await area.setDrones(assignedDrones);
