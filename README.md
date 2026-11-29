@@ -25,7 +25,7 @@ Forest fires cause irreparable environmental damage, endanger lives, and release
 
 This is a real, running system — not a mockup. Everything below is backed by an automated test suite (`npm test`, 159 tests) and a GitHub Actions CI pipeline that runs the backend suite and the frontend production build on every push and pull request.
 
-- **Backend (Node/Express + Sequelize)**: JWT auth with revocable refresh tokens, role-based access control (`admin`, `operator`, `viewer`), an append-only audit log, a real database (SQLite by default, zero setup; MySQL for production), and a full CRUD surface for areas, sensors, drones, fire events, missions, incidents, weather and forest data.
+- **Backend (Node/Express + Sequelize)**: JWT auth with revocable refresh tokens, role-based access control (`admin`, `operator`, `viewer`), an append-only audit log, brute-force rate limiting on authentication plus a console-friendly API limiter, a real database (SQLite by default, zero setup; MySQL for production), and a full CRUD surface for areas, sensors, drones, fire events, missions, incidents, weather and forest data.
 - **Google Earth Engine — live**: 5 endpoints serve real satellite imagery from a service account: forest-change detection (Hansen dataset), ERA5 temperature, RTMA wind, and supervised/unsupervised land-cover classification.
 - **Fire → drone dispatch pipeline**: detecting a fire (`POST /api/fire-events/detect`, or automatically from a sensor reading over threshold) creates a `FireEvent` and dispatches the nearest *available* drone by real GPS distance. Releasing the extinguishing agent closes the loop: the fire is marked extinguished and the drone is freed for its next mission.
 - **Real-time (Socket.io, JWT-protected)**: the dashboard updates live — drone telemetry, new fires, dispatches, and resolutions — with no polling or page reloads.
@@ -119,7 +119,7 @@ Then send it a mission (`POST /drones/:id/mission` with a JWT and a list of wayp
 ## Roadmap
 
 1. **Physical drone hardware** — pick DJI Cloud API (MQTT-native, works with DJI Dock) or MAVLink (Pixhawk/PX4 + a companion-computer bridge), then wire real telemetry/commands through the existing gateway.
-2. **Production hardening** — Helmet/CSP, refresh tokens in HttpOnly cookies, strict rate limiting on login/refresh, and structured log retention for the audit trail.
+2. **Production hardening** - Helmet/CSP, refresh tokens in HttpOnly cookies, distributed rate limiting behind a reverse proxy, and structured log retention for the audit trail.
 3. **Multi-tenancy** — per-organization fleets, users and data isolation on top of the existing RBAC.
 4. **Field depth** — offline-first console for unstable radio coverage, live video, and richer mission planning (geofences, no-fly zones, battery-aware routing).
 
