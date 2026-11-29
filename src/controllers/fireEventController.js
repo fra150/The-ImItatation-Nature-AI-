@@ -62,8 +62,7 @@ const getAllFireEvents = async (req, res, next) => {
     res.status(200).json(fireEvents);
   } catch (error) {
     logger.error('Error fetching fire events:', error);
-    res.status(500).json({ error: 'Failed to fetch fire events' });
-    next(error);
+    return next(error);
   }
 };
 
@@ -73,7 +72,13 @@ const getAllFireEvents = async (req, res, next) => {
 // newline.
 const csvCell = (value) => {
   if (value === null || value === undefined) return '';
-  const text = value instanceof Date ? value.toISOString() : String(value);
+  let text = value instanceof Date ? value.toISOString() : String(value);
+  // CSV/formula injection: Excel e LibreOffice eseguono come formula una cella
+  // che inizia con = + - @ (o tab/CR). Anteponiamo un apostrofo SOLO ai valori
+  // testuali: i numeri negativi restano numeri e non vengono alterati.
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text.trimStart())) {
+    text = `'${text}`;
+  }
   if (/[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
@@ -89,10 +94,14 @@ const csvCell = (value) => {
  */
 const getFireEventsCsv = async (req, res, next) => {
   try {
-    // Il model non espone un campo `date`: si ordina per id (dal più recente).
-    // Se in futuro venisse aggiunta una colonna `date`, questa avrà priorità.
-    const orderColumn = FireEvent.rawAttributes.date ? 'date' : 'id';
-    const fireEvents = await FireEvent.findAll({ order: [[orderColumn, 'DESC']] });
+    // Ordina per data di rilevamento (dal più recente), con l'id come
+    // tie-breaker per due eventi nello stesso millisecondo.
+    const fireEvents = await FireEvent.findAll({
+      order: [
+        ['detectedAt', 'DESC'],
+        ['id', 'DESC'],
+      ],
+    });
 
     // Header derivato dagli attributi reali del model; createdAt/updatedAt
     // restano fuori perché sono metadati tecnici, non dati dell'incidente.
@@ -114,8 +123,7 @@ const getFireEventsCsv = async (req, res, next) => {
     return res.status(200).send(csv);
   } catch (error) {
     logger.error('Error exporting fire events CSV:', error);
-    res.status(500).json({ error: 'Failed to export fire events' });
-    next(error);
+    return next(error);
   }
 };
 

@@ -107,7 +107,7 @@ describe('GET /api/fire-events/export.csv', () => {
     );
   });
 
-  test('esporta i due incendi con i valori attesi, dal più recente (id DESC)', async () => {
+  test('esporta i due incendi con i valori attesi, dal più recente (detectedAt, poi id DESC)', async () => {
     const first = await FireEvent.create({
       areaId: area.id,
       location: 'Cresta nord Etna',
@@ -135,7 +135,8 @@ describe('GET /api/fire-events/export.csv', () => {
     expect(rows).toHaveLength(3); // header + 2 incendi
     const records = toObjects(rows);
 
-    // Ordinamento id DESC: l'incendio creato per ultimo compare per primo.
+    // Ordinamento detectedAt DESC (id come tie-breaker): l'incendio creato per
+    // ultimo compare per primo.
     expect(records[0].id).toBe(String(second.id));
     expect(records[1].id).toBe(String(first.id));
 
@@ -174,6 +175,25 @@ describe('GET /api/fire-events/export.csv', () => {
     const [record] = toObjects(parseCsv(res.text));
     expect(record.location).toBe('Bosco "Alto", Nord');
     expect(record.description).toBe('Fronte "caldo",\nseconda linea');
+  });
+
+  test('neutralizza la CSV formula injection nei campi testuali', async () => {
+    await FireEvent.create({
+      areaId: area.id,
+      location: '=HYPERLINK("http://evil.example")',
+      startTime: new Date('2026-04-05T06:07:08.000Z'),
+      severity: 'high',
+      status: 'detected',
+      description: '+SUM(1,1)',
+    });
+
+    const res = await request(app).get('/api/fire-events/export.csv');
+    expect(res.status).toBe(200);
+
+    const [record] = toObjects(parseCsv(res.text));
+    // L'apostrofo iniziale fa trattare la cella come testo, non come formula.
+    expect(record.location).toBe('\'=HYPERLINK("http://evil.example")');
+    expect(record.description).toBe("'+SUM(1,1)");
   });
 
   test('campi null -> celle vuote, nessun crash', async () => {

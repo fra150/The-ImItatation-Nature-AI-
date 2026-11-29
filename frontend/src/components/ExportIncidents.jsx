@@ -12,7 +12,6 @@ export default function ExportIncidents({ count }) {
       </p>
       <a
         href={`${API_BASE}/api/fire-events/export.csv`}
-        download="fire-events.csv"
         style={{
           display: 'inline-block',
           alignSelf: 'flex-start',
