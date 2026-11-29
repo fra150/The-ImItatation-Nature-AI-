@@ -3,6 +3,7 @@ import { useAuth } from './auth';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
+import Ops from './pages/Ops';
 
 function Protected({ children }) {
   const { token } = useAuth();
@@ -20,6 +21,14 @@ export default function App() {
         element={
           <Protected>
             <Dashboard />
+          </Protected>
+        }
+      />
+      <Route
+        path="/ops/*"
+        element={
+          <Protected>
+            <Ops />
           </Protected>
         }
       />

@@ -115,6 +115,13 @@ export default function Dashboard() {
       <header className="topbar">
         <div className="brand">
           🔥 The Imitatation Nature AI <span className="badge">SaaS</span>
+          <a
+            href="/ops"
+            className="badge"
+            style={{ marginLeft: 8, textDecoration: 'none', background: 'var(--panel-2)', color: 'var(--text)' }}
+          >
+            Centro operativo →
+          </a>
           <span
             title={live ? 'Real-time connesso' : 'Real-time disconnesso'}
             style={{ marginLeft: 10, fontSize: 12, opacity: 0.85 }}
