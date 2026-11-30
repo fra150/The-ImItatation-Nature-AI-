@@ -1,20 +1,30 @@
 const logger = require('../utils/logger');
 
 const errorHandler = (err, req, res, next) => {
-  logger.error(err.message);
+  // Correla l'errore alla richiesta nei log, senza esporre stack al client.
+  const log = req && req.log && typeof req.log.error === 'function' ? req.log : logger;
+  log.error(err.message, {
+    stack: err.stack,
+    method: req && req.method,
+    path: req && req.originalUrl,
+  });
+
+  // Se la risposta è già partita (es. errore durante lo streaming) l'unica
+  // cosa corretta è delegare al default handler di Express.
+  if (res.headersSent) return next(err);
 
   if (err.name === 'ValidationError') {
-    // Handle validation errors
     res.status(400).json({ error: err.message });
   } else if (err.name === 'NotFoundError') {
-    // Handle resource not found errors
     res.status(404).json({ error: err.message });
   } else if (err.name === 'UnauthorizedError') {
-    // Handle failed authentication errors
     res.status(401).json({ error: err.message });
   } else {
-    // Handle generic errors
-    res.status(500).json({ error: 'An unexpected error occurred' });
+    // 500: messaggio generico, ma requestId per correlare con i log.
+    res.status(500).json({
+      error: 'An unexpected error occurred',
+      requestId: req && req.id ? req.id : undefined,
+    });
   }
 };
 

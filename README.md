@@ -4,7 +4,7 @@
 
 A future where forest fires are stopped in their tracks.
 
-The Imitatation Nature AI (inspired by Alan Turing) is a wildfire-prevention system: satellite data, ground sensors, and an autonomous drone fleet talk to a single backend ("Bot Padre") that detects fires and dispatches the nearest available drone — in real time.
+The Imitatation Nature AI (inspired by Alan Turing) is a wildfire-prevention system: satellite data, ground sensors, and a drone fleet talk to a single backend ("Bot Padre") that detects fires and dispatches the nearest available drone — in real time. It is a **decision-support demo**, not a certified safety-critical system: see [Limitations & Honest Status](#limitations--honest-status).
 
 ## Table of Contents
 
@@ -12,29 +12,33 @@ The Imitatation Nature AI (inspired by Alan Turing) is a wildfire-prevention sys
 2. [What Actually Works Today](#what-actually-works-today)
 3. [Architecture](#architecture)
 4. [Running It](#running-it)
-5. [Limitations & Honest Status](#limitations--honest-status)
-6. [Roadmap](#roadmap)
-7. [Contacts](#contacts)
-8. [License](#license)
+5. [Docker & PostgreSQL](#docker--postgresql)
+6. [Limitations & Honest Status](#limitations--honest-status)
+7. [Pilot Readiness](#pilot-readiness)
+8. [Roadmap](#roadmap)
+9. [Contacts](#contacts)
+10. [License](#license)
 
 ## The Problem: A Growing Global Threat
 
-Forest fires cause irreparable environmental damage, endanger lives, and release massive amounts of CO2. Traditional response is reactive — it intervenes only after a fire is already visible. This project focuses on catching it earlier and coordinating the response automatically.
+Forest fires cause irreparable environmental damage, endanger lives, and release massive amounts of CO2. Traditional response is reactive — it intervenes only after a fire is already visible. This project focuses on catching it earlier and coordinating the response.
 
 ## What Actually Works Today
 
-This is a real, running system — not a mockup. Everything below is backed by an automated test suite (`npm test`, 159 tests) and a GitHub Actions CI pipeline that runs the backend suite and the frontend production build on every push and pull request.
+Everything below is backed by an automated suite (`npm test`: **31 suites, 220 tests**), a production build, and **8 Playwright E2E tests** that exercise the real UI + API + SQLite stack.
 
-- **Backend (Node/Express + Sequelize)**: JWT auth with revocable refresh tokens, role-based access control (`admin`, `operator`, `viewer`), an append-only audit log, brute-force rate limiting on authentication plus a console-friendly API limiter, a real database (SQLite by default, zero setup; MySQL for production), and a full CRUD surface for areas, sensors, drones, fire events, missions, incidents, weather and forest data.
+- **Backend (Node/Express + Sequelize)**: JWT access tokens, revocable refresh tokens in **HttpOnly cookies** with atomic rotation and reuse-detection, RBAC (`admin`, `operator`, `viewer`), append-only audit log, brute-force rate limiting on auth plus an API limiter, and full CRUD for areas, sensors, drones, fire events, missions, incidents, weather and forest data. SQLite by default; **PostgreSQL** for production.
+- **HTTP hardening**: Helmet/CSP, CORS allowlist, Origin guard for mutations, body-size limit, request-id correlation, structured access logs, `/health`, `/health/live`, `/health/ready`, graceful shutdown.
 - **Google Earth Engine — live**: 5 endpoints serve real satellite imagery from a service account: forest-change detection (Hansen dataset), ERA5 temperature, RTMA wind, and supervised/unsupervised land-cover classification.
-- **Fire → drone dispatch pipeline**: detecting a fire (`POST /api/fire-events/detect`, or automatically from a sensor reading over threshold) creates a `FireEvent` and dispatches the nearest *available* drone by real GPS distance. Releasing the extinguishing agent closes the loop: the fire is marked extinguished and the drone is freed for its next mission.
-- **Real-time (Socket.io, JWT-protected)**: the dashboard updates live — drone telemetry, new fires, dispatches, and resolutions — with no polling or page reloads.
-- **IoT / MQTT gateway**: drones and sensors are hardware-agnostic MQTT devices (`drones/{id}/{telemetry,status,ack,commands}`, `sensors/{id}/telemetry`). The gateway degrades gracefully with no broker connected.
-- **Connection health**: the gateway tracks WiFi/radio signal strength (RSSI), link quality, and latency per drone; a backend watchdog automatically marks a drone offline if its telemetry goes silent, and raises a weak-signal alert when the link degrades — because a real radio link drops without asking permission.
-- **A virtual drone (SITL)**: `scripts/virtualDrone.js` speaks the *exact* protocol a physical drone will — it simulates real flight (GPS chasing waypoints, battery drain, low-battery return-to-home) and real link physics (signal degrading with distance from base). It lets you fly and demo the entire system with zero hardware; the physical drone is a drop-in replacement.
-- **Frontend (React + Vite)**: a login-gated dashboard with a live Leaflet map (areas, sensors, drones, fires), an Earth Engine panel, and a real-time connection indicator.
-- **Operations console (`/ops`)**: the firefighter-facing backoffice. Situazione (KPIs and alerts), Incidenti (list, detail, timeline, dispatch, printable report), Flotta (CRUD, telemetry, commands, agent release), Missioni (list and map-based waypoint planner), Risorse (areas, sensors, users) and Report/Audit (admin-only audit log, incident reports, CSV export). Mutations are role-gated and every important action is written to the audit log.
-- **AI incident briefing and fire-spread estimate**: Gemini-backed briefing (`POST /api/fire-events/:id/briefing`) and a wind-driven spread endpoint (`GET /api/fire-events/:id/spread`), both shown in the incident detail page and degrading gracefully when external services are not configured.
+- **Fire → drone dispatch pipeline**: detecting a fire (`POST /api/fire-events/detect`, or automatically from a sensor reading over threshold) creates a `FireEvent` and dispatches the nearest *available* drone by real GPS distance. Releasing the extinguishing agent closes the loop.
+- **Real-time (Socket.io, JWT-protected)**: dashboard updates for drone telemetry, fires, dispatches and resolutions. Socket.io uses the same CORS allowlist as HTTP.
+- **IoT / MQTT gateway**: hardware-agnostic devices (`drones/{id}/{telemetry,status,ack,commands}`, `sensors/{id}/telemetry`); the gateway degrades gracefully without a broker.
+- **Connection health**: RSSI/link-quality/latency tracking, an offline watchdog, and weak-signal alerts.
+- **A virtual drone (SITL)**: `scripts/virtualDrone.js` speaks the same MQTT protocol a physical drone will — simulated flight, GPS waypoints, battery drain, return-to-home and link physics.
+- **Frontend (React + Vite)**: login-gated dashboard with a live Leaflet map, Earth Engine panel and real-time indicator. The access token lives **in memory only**; the session is restored from the HttpOnly refresh cookie.
+- **Operations console (`/ops`)**: Situazione (KPIs/alerts), Incidenti (list, detail, timeline, dispatch, printable report), Flotta (CRUD, telemetry, commands, agent release), Missioni (list and map-based waypoint planner), Risorse (areas, sensors, users) and Report/Audit (admin-only audit log, incident reports, CSV export). Mutations are role-gated and audited.
+- **AI incident briefing and fire-spread estimate**: Gemini-backed briefing (`POST /api/fire-events/:id/briefing`) and a wind-driven spread endpoint (`GET /api/fire-events/:id/spread`), degrading gracefully without an API key.
+- **Operations tooling**: Dockerfile + Compose (PostgreSQL, Mosquitto, optional nginx frontend), forward-only migrations, backup CLI with SQLite integrity verification, and an operational runbook.
 
 ## Architecture
 
@@ -45,7 +49,7 @@ Physical/virtual drones & IoT sensors
    IoT Gateway  ──────────────►  Fire Workflow Service
         │                              │
         ▼                              ▼
-     Database  ◄──────────────  Socket.io (real-time)
+   PostgreSQL/SQLite  ◄───────  Socket.io (real-time)
         │                              │
         ▼                              ▼
    REST API (Express, JWT)      React Dashboard (live map)
@@ -58,38 +62,36 @@ Physical/virtual drones & IoT sensors
 
 ### Prerequisites
 
-- Node.js (v18+)
-- Docker, **only** if you want a real MQTT broker for drones/sensors (optional — the backend runs fine without one)
+- Node.js **20+** (CI uses Node 20/22).
+- Docker, **only** for the optional MQTT broker or the full Compose stack.
 
 ### Setup
 
 ```bash
 git clone https://github.com/fra150/The-ImItatation-Nature-AI-.git
 cd The-ImItatation-Nature-AI-
-npm install
+npm ci
 
 cp .env.example .env
-# at minimum, set JWT_SECRET. Everything else has a working default or
-# degrades gracefully (SQLite, no Earth Engine, no Gemini, no MQTT).
+# At minimum set JWT_SECRET. Everything else has a working default or degrades
+# gracefully (SQLite, no Earth Engine, no Gemini, no MQTT).
 
 npm run seed   # demo data: users, areas, sensors, drones, fire events
-npm test       # full automated suite
+npm test       # 31 suites / 220 tests
 npm start      # or `npm run dev` for auto-reload
 ```
 
-The server starts even without a reachable database or any external API key — `/health` and the route surface stay up, and each integration (Earth Engine, Gemini, MQTT, email) degrades independently instead of crashing the process.
+The server starts even without a reachable database or external API key — `/health` and the route surface stay up, and each integration degrades independently. In production set `DB_REQUIRED=true` so a missing database fails the boot instead of serving a broken API.
 
 ### Frontend
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev   # http://localhost:5173
 ```
 
 Demo login (after `npm run seed`): `francesco` / `Password123!`. The operations console is at `http://localhost:5173/ops`.
-
-Seeded roles:
 
 | User | Role | Access |
 |------|------|--------|
@@ -107,21 +109,55 @@ MQTT_BROKER_URL=mqtt://localhost:1883 npm run drone:sim SKYDIO-01   # virtual dr
 
 Then send it a mission (`POST /drones/:id/mission` with a JWT and a list of waypoints) and watch it fly, drain battery, and report signal strength live.
 
+### Tests, build and backup
+
+```bash
+npm test
+cd frontend && npm run build && npm run test:e2e
+npm run backup -- --out backups --retention-days 7
+```
+
+## Docker & PostgreSQL
+
+```powershell
+Copy-Item .env.example .env
+# Set JWT_SECRET and POSTGRES_PASSWORD, then:
+docker compose config -q
+docker compose up -d --build
+curl http://localhost:3001/health/ready
+```
+
+The backend container runs `node scripts/migrate.js up` before starting; in production `sequelize.sync()` is skipped (`DB_SYNC=false`) and migrations are the source of truth. The frontend is optional: `docker compose --profile ui up -d --build`.
+
+Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/RUNBOOK.md`](docs/RUNBOOK.md), [`migrations/README.md`](migrations/README.md).
+
 ## Limitations & Honest Status
 
-- **AI is real but scoped, not science fiction.** Gemini (`GEMINI_API_KEY`) powers text analysis/chat, incident briefings and fire-spread context; it is not a deep-reinforcement-learning or graph-neural-network system. Briefing and spread quality depend on the configured key and on the data available for the incident.
-- **Image classification (TensorFlow.js) does not currently load** on this environment's Node version (native binding issue with `@tensorflow/tfjs-node`) — the training/classification code paths exist but are inactive until that's resolved.
-- **No physical drone hardware is wired up yet.** The MQTT protocol, telemetry model, and dispatch logic are complete and hardware-agnostic; a physical fleet (DJI Cloud API or MAVLink/Pixhawk) still needs a bridge implementation — see Roadmap.
-- **Fire lifecycle is intentionally simplified**: any successful extinguishing-agent release on an assigned drone closes the fire. This models the demo at incident granularity, not a water-volume-vs-fire-size physics simulation.
-- **Single-tenant.** RBAC is implemented (`admin`, `operator`, `viewer`), but there is no organization/multi-tenant isolation yet: all users share one fleet and one data set.
-- **Video feed is not live.** The realtime data endpoint returns a placeholder video URL; RTSP-to-browser streaming is not implemented.
+- **Demo-ready, pilot-ready only after field validation.** The repo now has the P0 engineering pieces (Postgres/migrations, cookie auth, security headers, observability, backups, E2E), but a real pilot still needs hardware, a client, legal agreements, a pen test and staging. The full gap matrix is in [`docs/PILOT_READINESS.md`](docs/PILOT_READINESS.md).
+- **No physical drone hardware is wired up.** MQTT, telemetry, dispatch and ACK handling are generic; a DJI Cloud API or MAVLink/Pixhawk bridge still has to be implemented and certified. No geofencing/failsafe hardware integration.
+- **Video feed is not live.** The endpoint returns a placeholder URL; RTSP-to-WebRTC is not implemented.
+- **Fire lifecycle is intentionally simplified**: any successful extinguishing-agent release on an assigned drone closes the fire. It is not a fire-physics simulation.
+- **Single-tenant.** RBAC exists, but there is no organization/tenant isolation, billing, SSO/MFA or admin console.
+- **Availability is single-instance.** SQLite or one PostgreSQL instance, in-memory rate limiting and in-memory Socket.io (no Redis adapter); no HA/PITR.
+- **Security is hardened but not certified.** HTTPS/redirect, a full CSRF token, rotation of secrets, a penetration test and dependency scanning are still open. `npm audit fix` removed the non-breaking advisories; 13 production advisories remain (mostly transitive or requiring major upgrades: `sharp`, `nodemailer`, `bcrypt`→`bcryptjs`, `sequelize`/Earth Engine). The critical `tar` advisory is install-time only via `bcrypt`'s native build chain.
+- **PostgreSQL backup/restore is implemented but not verified here** (`pg_dump`/`pg_restore` absent from this machine); SQLite backup/restore was drilled successfully. Backups are not encrypted by the script.
+- **TensorFlow was removed.** The previous "AI model" trained on random data at every boot and was deleted along with `@tensorflow/tfjs-node`; the AI surface is Gemini-based and optional.
+
+## Pilot Readiness
+
+- [`docs/PILOT_READINESS.md`](docs/PILOT_READINESS.md) — honest matrix of the seven gaps and Phase A, with evidence and owners.
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md) — start/stop, migrations, backup/restore drills, JWT rotation, MQTT degraded mode, 429, disk/log incidents, incident response, handover checklists.
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — dev SQLite, PostgreSQL, Docker Compose, reverse proxy/TLS, pre-deploy checklist.
+- [`docs/SECURITY.md`](docs/SECURITY.md) — headers, CORS, origin guard, cookie refresh, CSRF limits.
+- [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — request id, structured logs, health probes.
+- [`docs/CI.md`](docs/CI.md) — backend/frontend/E2E pipeline.
 
 ## Roadmap
 
-1. **Physical drone hardware** — pick DJI Cloud API (MQTT-native, works with DJI Dock) or MAVLink (Pixhawk/PX4 + a companion-computer bridge), then wire real telemetry/commands through the existing gateway.
-2. **Production hardening** - Helmet/CSP, refresh tokens in HttpOnly cookies, distributed rate limiting behind a reverse proxy, and structured log retention for the audit trail.
-3. **Multi-tenancy** — per-organization fleets, users and data isolation on top of the existing RBAC.
-4. **Field depth** — offline-first console for unstable radio coverage, live video, and richer mission planning (geofences, no-fly zones, battery-aware routing).
+1. **Physical drone hardware** — choose DJI Cloud API (MQTT-native, DJI Dock) or MAVLink (Pixhawk/PX4 + companion-computer bridge); wire real telemetry/commands, ACK/idempotency/timeouts and failsafe.
+2. **Pilot hardening** — HTTPS everywhere, CSRF token, staging environment, pen test, secret rotation, dependency upgrades, PostgreSQL restore drill, encrypted off-site backups.
+3. **Field depth** — offline-first/PWA console, live RTSP→WebRTC video, geofences/no-fly zones, battery-aware routing, load/chaos tests.
+4. **Product depth** — multi-tenancy, SSO/MFA, richer handover workflow, i18n/WCAG, branded reports, AI evaluation with citations and human approval.
 
 ## Contacts
 

@@ -1,0 +1,113 @@
+name: imitation-nature-ai
+
+# Stack pilot-ready:
+#   postgres + mosquitto + backend (default)
+#   frontend nginx opzionale: docker compose --profile ui up --build
+#
+# Le variabili sono interpolate dal file .env nella root del progetto (vedi
+# .env.example). I default permettono un boot locale, ma JWT_SECRET e
+# POSTGRES_PASSWORD vanno SEMPRE sovrascritti in produzione.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-imitation_nature_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-imitation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-in-production}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    volumes:
+      # Dev: listener 1883, anonimo. In produzione usare TLS (8883) + ACL e
+      # disabilitare allow_anonymous (vedi docs/DEPLOYMENT.md).
+      - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    networks:
+      - backend
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      # DB via variabili discrete (robusto anche con password contenenti
+      # caratteri speciali). In alternativa impostare DATABASE_URL.
+      DB_DIALECT: postgres
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-imitation_nature_ai}
+      DB_USER: ${POSTGRES_USER:-imitation}
+      DB_PASS: ${POSTGRES_PASSWORD:-change-me-in-production}
+      DB_SSL: "${DB_SSL:-false}"
+      DB_SSL_REJECT_UNAUTHORIZED: "${DB_SSL_REJECT_UNAUTHORIZED:-true}"
+      DB_POOL_MAX: "${DB_POOL_MAX:-10}"
+      DB_TIMEZONE: "${DB_TIMEZONE:-+00:00}"
+      DB_SYNC: "false"
+      DB_REQUIRED: "true"
+      JWT_SECRET: ${JWT_SECRET:-change-me-before-production}
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      # Il frontend è migrato al solo cookie HttpOnly: niente refresh nel body.
+      AUTH_REFRESH_IN_BODY: ${AUTH_REFRESH_IN_BODY:-false}
+      # Log su stdout/stderr (raccolti da Docker), non su file nel container.
+      LOG_TO_FILES: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${BACKEND_PORT:-3001}:3001"
+    command: ["sh", "-c", "node scripts/migrate.js up && node src/app.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - backend
+
+  # Profilo "ui": non parte con `docker compose up` senza --profile ui.
+  frontend:
+    profiles: ["ui"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    networks:
+      - backend
+
+volumes:
+  postgres_data:
+  mosquitto_data:
+  mosquitto_log:
+
+networks:
+  backend:
+    driver: bridge

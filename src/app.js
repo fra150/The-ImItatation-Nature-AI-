@@ -1,15 +1,19 @@
 const express = require('express');
 const http = require('http');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const { sequelize } = require('./config/database');
 require('./models'); // registra tutti i modelli + associazioni prima del sync
 const environment = require('./config/environment');
 const { logger } = require('./utils/logger');
-const { loadTrainAndSaveModel } = require('./services/trainingService');
 const { initRealtime } = require('./services/realtimeService');
+const { securityHeaders, buildCorsOptions, buildOriginGuard } = require('./middleware/security');
+const { requestId, accessLog } = require('./middleware/requestContext');
+const { liveness, healthSnapshot } = require('./services/healthService');
 
 const app = express();
 const port = environment.port;
+app.locals.startedAt = new Date();
 
 // ============================================================
 // Routes
@@ -31,8 +35,24 @@ const incidentRoutes = require('./routes/incidentRoutes');
 // ============================================================
 // Middleware globali
 // ============================================================
-app.use(express.json());
-app.use(cors());
+app.disable('x-powered-by');
+// Dietro reverse proxy (nginx/Traefik/cloud LB) serve per IP e rate limit
+// corretti. Default: disattivato (non fidarsi di X-Forwarded-For in locale).
+if (process.env.TRUST_PROXY) {
+  const value = process.env.TRUST_PROXY;
+  app.set('trust proxy', value === 'true' ? 1 : value === 'false' ? false : Number(value) || value);
+}
+
+// Ordine: request id → access log → header di sicurezza → CORS → blocco
+// Origin non consentite → body parsing → cookie → rate limit → route.
+app.use(requestId());
+app.use(accessLog());
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(buildOriginGuard());
+app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
+// Necessario per leggere il refresh token dal cookie HttpOnly (/auth/refresh).
+app.use(cookieParser());
 const rateLimiter = require('./middleware/rateLimiter');
 app.use(rateLimiter);
 
@@ -46,6 +66,23 @@ app.get('/health', (_req, res) => {
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
   });
+});
+
+// Liveness: il processo risponde. Non tocca DB/MQTT (un probe non deve
+// riavviare l'app solo perché il DB è momentaneamente lento).
+app.get('/health/live', async (_req, res) => {
+  res.json(await liveness());
+});
+
+// Readiness: DB raggiungibile (+ MQTT se configurato). 503 = non pronto a
+// ricevere traffico; il load balancer lo toglie dal pool senza ucciderlo.
+app.get('/health/ready', async (_req, res) => {
+  const snapshot = await healthSnapshot({
+    sequelize,
+    mqttClient: app.locals.mqttClient || null,
+    startedAt: app.locals.startedAt,
+  });
+  res.status(snapshot.status === 'ok' ? 200 : 503).json(snapshot);
 });
 
 // ============================================================
@@ -115,15 +152,14 @@ app.use((_req, res) => {
 app.use(require('./middleware/errorHandler'));
 
 // ============================================================
-// Servizi in background (ML training + MQTT) — avviati solo quando
-// il server parte davvero, non al semplice require() del modulo,
-// così i test possono importare l'app senza effetti collaterali.
+// Servizi in background (MQTT) — avviati solo quando il server parte davvero,
+// non al semplice require() del modulo, così i test possono importare l'app
+// senza effetti collaterali.
 // ============================================================
 function initBackgroundServices() {
-  loadTrainAndSaveModel()
-    .then(() => logger.info('Model training completed'))
-    .catch((error) => logger.error(`Error during model training: ${error.message}`));
-
+  // Il training TensorFlow all'avvio è stato rimosso: addestrava un modello
+  // su dati casuali a ogni boot, senza alcun uso nel prodotto. Il modello di
+  // classificazione vera vive in src/services/classificationService/.
   if (process.env.MQTT_BROKER_URL) {
     try {
       const mqtt = require('mqtt');
@@ -147,19 +183,88 @@ function initBackgroundServices() {
   }
 }
 
+// SQLite in dev può auto-creare lo schema (comodo). In produzione lo schema
+// NON si tocca a runtime: lo gestiscono le migrazioni (`scripts/migrate.js`).
+// Override espliciti: DB_SYNC=true|false.
+function shouldSyncDatabase() {
+  if (process.env.DB_SYNC === 'true') return true;
+  if (process.env.DB_SYNC === 'false') return false;
+  // Dialect risolto da Sequelize (considera anche DATABASE_URL), non solo
+  // DB_DIALECT: un Postgres via URL non deve mai subire sync in dev.
+  return process.env.NODE_ENV !== 'production' && sequelize.getDialect() === 'sqlite';
+}
+
+function installGracefulShutdown(server) {
+  let shuttingDown = false;
+
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info(`Received ${signal}: shutting down gracefully...`);
+
+    const forceTimer = setTimeout(() => {
+      logger.error('Graceful shutdown timed out: forcing exit');
+      process.exit(1);
+    }, Number(process.env.SHUTDOWN_TIMEOUT_MS || 10000));
+    forceTimer.unref();
+
+    try {
+      const io = require('./services/realtimeService').getIo();
+      if (io) io.close();
+    } catch (error) {
+      logger.warn(`Socket.io close failed: ${error.message}`);
+    }
+
+    const mqttClient = app.locals.mqttClient;
+    if (mqttClient && typeof mqttClient.end === 'function') {
+      try {
+        mqttClient.end(true);
+      } catch (error) {
+        logger.warn(`MQTT close failed: ${error.message}`);
+      }
+    }
+
+    server.close(async () => {
+      try {
+        await sequelize.close();
+      } catch (error) {
+        logger.warn(`Database close failed: ${error.message}`);
+      }
+      clearTimeout(forceTimer);
+      logger.info('Shutdown complete');
+      process.exit(0);
+    });
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+}
+
 // ============================================================
-// Avvio del server. La connessione al DB è "best effort": se il
-// database non è raggiungibile, il server parte comunque per
-// esporre /health e la superficie API (utile in demo/dev).
+// Avvio del server. In dev la connessione al DB è "best effort" (l'app parte
+// anche senza DB, utile in demo). Con DB_REQUIRED=true l'avvio fallisce invece
+// di servire un'API che non può leggere né scrivere.
 // ============================================================
 async function startServer() {
+  app.locals.startedAt = new Date();
+
   try {
     await sequelize.authenticate();
     logger.info('Database connection established successfully.');
-    await sequelize.sync();
-    logger.info('Database synchronized successfully.');
+
+    if (shouldSyncDatabase()) {
+      await sequelize.sync();
+      logger.info('Database synchronized (dev SQLite; in produzione usare le migrazioni).');
+    } else {
+      logger.info('Database sync skipped: schema gestito da scripts/migrate.js.');
+    }
   } catch (error) {
-    logger.error(`Database unavailable — continuing without DB: ${error.message}`);
+    logger.error(`Database unavailable: ${error.message}`);
+    if (process.env.DB_REQUIRED === 'true') {
+      logger.error('DB_REQUIRED=true: avvio interrotto perché il database non è raggiungibile');
+      process.exit(1);
+    }
+    logger.warn('Continuo senza DB (modalità degradata).');
   }
 
   initBackgroundServices();
@@ -167,7 +272,17 @@ async function startServer() {
   // Server HTTP esplicito così Socket.io può agganciarsi sopra Express e
   // condividere la stessa porta (telemetria droni/incendi in tempo reale).
   const server = http.createServer(app);
-  initRealtime(server, { corsOrigin: process.env.CORS_ORIGIN });
+  if (process.env.REQUEST_TIMEOUT_MS) {
+    server.requestTimeout = Number(process.env.REQUEST_TIMEOUT_MS);
+  }
+  if (process.env.HEADERS_TIMEOUT_MS) {
+    server.headersTimeout = Number(process.env.HEADERS_TIMEOUT_MS);
+  }
+  if (process.env.KEEP_ALIVE_TIMEOUT_MS) {
+    server.keepAliveTimeout = Number(process.env.KEEP_ALIVE_TIMEOUT_MS);
+  }
+  initRealtime(server);
+  installGracefulShutdown(server);
 
   return server.listen(port, () => {
     logger.info(`Server (HTTP + Socket.io) is listening on port ${port}`);

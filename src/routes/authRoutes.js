@@ -3,6 +3,7 @@ const router = express.Router();
 const { body } = require('express-validator');
 const { validate } = require('../middleware/validator');
 const authController = require('../controllers/authController');
+const { cookieName } = require('../utils/authCookie');
 
 const registerValidations = [
   body('username')
@@ -25,7 +26,15 @@ const loginValidations = [
   body('password').notEmpty().withMessage('Password is required'),
 ];
 
-const refreshValidations = [body('refreshToken').notEmpty().withMessage('refreshToken is required')];
+// Il refresh token può arrivare dal cookie HttpOnly (preferito) oppure dal
+// body (client legacy/API). Se manca in entrambi → 400.
+const refreshValidations = [
+  body('refreshToken').custom((value, { req }) => {
+    if (value) return true;
+    if (req.cookies && req.cookies[cookieName()]) return true;
+    throw new Error('refreshToken is required');
+  }),
+];
 
 router.post('/register', validate(registerValidations), authController.register);
 router.post('/login', validate(loginValidations), authController.login);

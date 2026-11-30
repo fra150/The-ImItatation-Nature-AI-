@@ -1,0 +1,328 @@
+# Deployment
+
+Guida operativa per portare The ImItatation Nature AI da demo locale (SQLite) a
+pilot su PostgreSQL. Il default del repository resta SQLite: i test e lo
+sviluppo non richiedono Docker né un database esterno.
+
+Vedi anche: [`migrations/README.md`](../migrations/README.md) per le convenzioni
+delle migrazioni e `docs/RUNBOOK.md` (a cura dell'agente runbook) per backup,
+restore e incident response.
+
+---
+
+## 1. Prerequisiti
+
+- Node.js 22 LTS (il Dockerfile usa `node:22-bookworm-slim`).
+- npm (dipendenze già presenti in `package.json`; `pg`/`pg-hstore` inclusi).
+- Docker 24+ e Docker Compose v2 per lo stack containerizzato.
+- In produzione: PostgreSQL 16, un reverse proxy TLS e un broker MQTT con
+  TLS/ACL (non il Mosquitto di sviluppo).
+
+---
+
+## 2. Sviluppo locale con SQLite (default)
+
+```powershell
+# PowerShell (Windows)
+Copy-Item .env.example .env
+# compila JWT_SECRET in .env, poi:
+npm install
+npm run seed        # opzionale: dati demo (DISTRUTTIVO, fa sync force)
+npm start           # http://localhost:3001
+```
+
+```bash
+# Linux/macOS
+cp .env.example .env
+npm install
+npm run seed
+npm start
+```
+
+Con `DB_DIALECT=sqlite` (o variabile assente) il DB è `./database.sqlite`.
+Con `NODE_ENV=test` il default è `:memory:` (i test non toccano il file reale).
+`DB_STORAGE` permette di scegliere un altro path SQLite.
+
+Nota: in sviluppo SQLite `src/app.js` esegue `sequelize.sync()` non distruttivo
+all'avvio (comodo per la demo). In `NODE_ENV=production` con un dialect di rete
+il sync viene saltato: la fonte di verità dello schema è `migrations/` e le
+migrazioni vanno eseguite prima dell'app (il container backend lo fa già nel
+`command`). Override espliciti: `DB_SYNC=true|false`. Con `DB_REQUIRED=true`
+l'avvio fallisce se il database non è raggiungibile (in dev il default resta
+best-effort).
+
+---
+
+## 3. PostgreSQL locale (senza Docker Compose)
+
+### 3.1 Database e utente
+
+```powershell
+# Se hai psql nel PATH (adatta utente admin/password alla tua installazione)
+psql -U postgres -c "CREATE USER imitation WITH PASSWORD 'cambia-questa-password';"
+psql -U postgres -c "CREATE DATABASE imitation_nature_ai OWNER imitation;"
+```
+
+In alternativa un PostgreSQL usa-e-getta in Docker:
+
+```powershell
+docker run --name imitation-postgres `
+  -e POSTGRES_DB=imitation_nature_ai `
+  -e POSTGRES_USER=imitation `
+  -e POSTGRES_PASSWORD=cambia-questa-password `
+  -p 127.0.0.1:5432:5432 `
+  -d postgres:16-alpine
+```
+
+Se la porta 5432 è già occupata (es. un PostgreSQL locale), pubblica
+`127.0.0.1:5433:5432` e imposta `DB_PORT=5433` in `.env`.
+
+### 3.2 Configurazione `.env`
+
+```dotenv
+DB_DIALECT=postgres
+DB_HOST=127.0.0.1
+DB_PORT=5432
+DB_NAME=imitation_nature_ai
+DB_USER=imitation
+DB_PASS=cambia-questa-password
+# In alternativa, una sola URL (password URL-encoded):
+# DATABASE_URL=postgres://imitation:cambia-questa-password@127.0.0.1:5432/imitation_nature_ai
+# DB_SSL=true
+# DB_SSL_REJECT_UNAUTHORIZED=true
+```
+
+`DATABASE_URL` ha precedenza sulle variabili `DB_*` quando `DB_DIALECT` non è
+`sqlite`. Nei test (`NODE_ENV=test`) il default resta SQLite `:memory:` anche se
+`DATABASE_URL` è presente, salvo `DB_DIALECT` esplicito.
+
+### 3.3 Migrazioni e avvio
+
+```powershell
+node scripts/migrate.js status
+node scripts/migrate.js up
+npm start
+```
+
+`up` è idempotente: le migrazioni già applicate vengono saltate. Ogni
+migrazione gira in una transazione e viene registrata in `SequelizeMeta`.
+
+---
+
+## 4. Docker Compose (stack completo)
+
+Servizi default: `postgres`, `mosquitto`, `backend`. Il frontend è opzionale e
+usa il profilo `ui`.
+
+```powershell
+# 1. Configura i segreti (JWT_SECRET e POSTGRES_PASSWORD almeno)
+Copy-Item .env.example .env
+#    Aggiungi/modifica in .env:
+#    JWT_SECRET=<stringa lunga e casuale>
+#    POSTGRES_PASSWORD=<password robusta>
+#    POSTGRES_DB=imitation_nature_ai
+#    POSTGRES_USER=imitation
+
+# 2. Verifica la configurazione Compose
+docker compose config -q
+
+# 3. Build + avvio (il backend applica le migrazioni prima di avviarsi)
+docker compose up -d --build
+
+# 4. Stato
+docker compose ps
+docker compose logs -f backend
+
+# 5. Health
+curl http://localhost:3001/health
+```
+
+Il comando del container backend è:
+
+```sh
+node scripts/migrate.js up && node src/app.js
+```
+
+quindi un restart applica in modo idempotente le migrazioni mancanti.
+
+### 4.1 Frontend opzionale (nginx + build Vite)
+
+```powershell
+docker compose --profile ui up -d --build
+# UI: http://localhost:5173  (nginx in ascolto sulla 80 del container)
+```
+
+Per un backend non raggiungibile su `localhost:3001`:
+
+```powershell
+$env:VITE_API_URL = "https://api.example.com"
+docker compose --profile ui build --no-cache frontend
+docker compose --profile ui up -d
+```
+
+`VITE_API_URL` viene "cotto" nel bundle al build: cambiarlo richiede rebuild.
+Il frontend parla direttamente con il backend (CORS Express); in produzione
+terminare TLS sul reverse proxy e usare un URL `https://`.
+
+### 4.2 Migrazioni e seed dentro i container
+
+```powershell
+docker compose exec backend node scripts/migrate.js status
+docker compose exec backend node scripts/migrate.js up
+docker compose exec backend node scripts/migrate.js down      # ultima
+docker compose exec backend node scripts/migrate.js down --to 20261130000000-initial-schema.js
+```
+
+Seed demo (DISTRUTTIVO: `sequelize.sync({ force: true })` ricrea le tabelle):
+
+```powershell
+docker compose exec -e ALLOW_SEED=1 backend npm run seed
+```
+
+Usarlo solo su database demo. In produzione i dati si gestiscono con
+migrazioni e import controllati, mai con `seed`.
+
+### 4.3 Reset
+
+```powershell
+# Dev SQLite: fermare il server, poi
+Remove-Item database.sqlite -Force
+node scripts/migrate.js up
+npm run seed   # opzionale
+
+# Docker/Postgres: elimina ANCHE il volume dati
+docker compose down -v
+docker compose up -d --build
+```
+
+`docker compose down -v` cancella definitivamente il database PostgreSQL.
+
+---
+
+## 5. Variabili d'ambiente rilevanti
+
+| Variabile | Default | Note |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` disabilita seed non autorizzato; `test` forza SQLite `:memory:` (se `DB_DIALECT` assente). |
+| `PORT` | `3001` | Porta HTTP backend. |
+| `DB_DIALECT` | `sqlite` | `sqlite`, `mysql`, `mariadb`, `postgres` (alias `postgresql`). |
+| `DB_STORAGE` | `./database.sqlite` | Solo SQLite. Nei test default `:memory:`. |
+| `DATABASE_URL` | — | URL di connessione (`postgres://...`). Precedenza sulle `DB_*`; ignorata dal default test SQLite. |
+| `DB_HOST` / `DB_PORT` | — / `5432` (pg) o `3306` | Host/porta DB. |
+| `DB_NAME` / `DB_USER` / `DB_PASS` | — | Credenziali DB. |
+| `DB_SSL` | `false` | `true` abilita TLS verso il DB. |
+| `DB_SSL_REJECT_UNAUTHORIZED` | `true` | `false` solo se il provider usa una CA non nel trust store. |
+| `DB_POOL_MAX` | `10` | Max connessioni pool (dialect di rete). |
+| `DB_POOL_MIN` | `0` | Min connessioni pool. |
+| `DB_TIMEZONE` | `+00:00` | Timezone Sequelize. |
+| `JWT_SECRET` | — (obbligatorio) | `src/config/environment.js` fallisce se manca. |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowlist CORS (lista separata da virgole). In prod solo origin HTTPS reali. |
+| `DB_SYNC` | — | `true`/`false` forza o disabilita `sequelize.sync()` all'avvio; default: on solo in dev SQLite. |
+| `DB_REQUIRED` | `false` | `true` fa fallire l'avvio se il DB non è raggiungibile (consigliato in prod). |
+| `MQTT_BROKER_URL` | — | Es. `mqtt://mosquitto:1883` in Compose; in prod `mqtts://...` con CA. |
+| `POSTGRES_DB/USER/PASSWORD` | `imitation_nature_ai` / `imitation` / `change-me-in-production` | Usate solo da Docker Compose per inizializzare Postgres. |
+
+Pool: `acquire=30000 ms`, `idle=10000 ms` (fissi in `src/config/database.js`).
+
+---
+
+## 6. Differenze dev vs produzione
+
+| Aspetto | Dev/Demo | Produzione |
+|---|---|---|
+| Database | SQLite file (zero setup) | PostgreSQL 16 gestito, backup e monitoring |
+| Schema | `sequelize.sync()` + migrazioni | Solo migrazioni (`node scripts/migrate.js up`) |
+| Seed | `npm run seed` | Mai; import controllato e idempotente |
+| Segreti | `.env` locale | Secret manager / env del orchestrator, mai nel repo |
+| TLS DB | Disabilitato | `DB_SSL=true` + CA valida |
+| MQTT | Mosquitto anonimo 1883 | TLS 8883 + password/ACL, anonimo disabilitato |
+| Frontend | Vite dev server 5173 | Build statica nginx dietro reverse proxy HTTPS |
+| Processo | `nodemon`/utente locale | Container non-root, restart policy, healthcheck |
+| Log | file `logs/` + console | stdout/stderr + log rotation dell'host |
+| Backup | copia `database.sqlite` | `pg_dump` schedulato + restore testato |
+
+---
+
+## 7. Backup e restore (sintesi)
+
+Rimando a `docs/RUNBOOK.md` per procedure complete e periodicità. Minimo:
+
+```powershell
+# Backup PostgreSQL (file dentro il container, poi copia sul host: evita
+# redirezioni binarie della shell)
+docker compose exec postgres pg_dump -U imitation -d imitation_nature_ai -Fc -f /tmp/backup.dump
+docker compose cp postgres:/tmp/backup.dump ./backup.dump
+
+# Restore su database vuoto (attenzione: sovrascrive i dati)
+docker compose cp ./backup.dump postgres:/tmp/backup.dump
+docker compose exec postgres pg_restore -U imitation -d imitation_nature_ai --clean --if-exists /tmp/backup.dump
+
+# Backup SQLite (fermare prima il backend)
+Copy-Item database.sqlite "database.sqlite.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+```
+
+Conservare i backup fuori dall'host e verificare periodicamente il restore.
+Per PostgreSQL usare anche `pg_dumpall`/snapshot del volume gestito dal provider.
+
+---
+
+## 8. Reverse proxy e HTTPS
+
+Il backend deve stare dietro un reverse proxy che termina TLS e inoltra le
+WebSocket di Socket.io. Esempio nginx:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name api.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 65s;
+    }
+}
+
+server {
+    listen 80;
+    server_name api.example.com;
+    return 301 https://$host$request_uri;
+}
+```
+
+Il frontend statico può essere servito dallo stesso proxy o dal container
+`frontend` (nginx, porta 80 interna). In Compose PostgreSQL non pubblica porte
+sull'host (accesso solo dalla rete interna o con
+`docker compose exec postgres psql -U imitation -d imitation_nature_ai`); non
+esporre pubblicamente 5432 né MQTT 1883/8883 se non necessario. I client IoT
+raggiungono Mosquitto sulla porta pubblicata (1883 in dev).
+
+---
+
+## 9. Checklist pre-deploy
+
+- [ ] `JWT_SECRET` lungo e casuale; nessun default di sviluppo.
+- [ ] `POSTGRES_PASSWORD` robusta e diversa da quella di esempio.
+- [ ] `DB_DIALECT=postgres` + host/DB/credenziali corretti; `DATABASE_URL`
+      eventualmente URL-encoded.
+- [ ] `DB_SSL=true` (e CA valida) se il DB è gestito/remoto.
+- [ ] `node scripts/migrate.js status` pulito e `up` applicato (o lasciato al
+      comando di boot del container).
+- [ ] Backup recente e restore provato su ambiente di staging.
+- [ ] `npm run seed` NON eseguito in produzione.
+- [ ] MQTT con TLS/ACL e `allow_anonymous false`; certificati validi.
+- [ ] Reverse proxy HTTPS, WebSocket inoltrate, CORS ristretto all'origine UI.
+- [ ] `/health` raggiungibile e healthcheck del container verde.
+- [ ] Log su stdout/stderr e rotazione configurata sull'host.
+- [ ] Container non-root (`docker compose exec backend id` → uid 1001).
+- [ ] Firewall: esposte solo 80/443 (e 1883/8883 se i device sono remoti).
+- [ ] Frontend ricostruito con `VITE_API_URL` HTTPS definitivo.

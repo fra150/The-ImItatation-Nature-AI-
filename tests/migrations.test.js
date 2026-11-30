@@ -1,0 +1,317 @@
+'use strict';
+
+// Test del runner migrazioni + schema iniziale su un SQLite :memory: DEDICATO.
+// Non usa src/config/database.js né il database reale: ogni istanza è locale
+// al file e viene chiusa alla fine.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { Sequelize, QueryTypes } = require('sequelize');
+const { runMigrations, META_TABLE } = require('../scripts/migrate');
+
+const INITIAL = '20261130000000-initial-schema.js';
+const EXPECTED_TABLES = [
+  'Areas',
+  'Drones',
+  'FireEvents',
+  'ForestData',
+  'Sensors',
+  'WeatherData',
+  'audit_logs',
+  'drone_data',
+  'missions',
+  'refresh_tokens',
+  'users',
+];
+
+describe('migrations (SQLite :memory: dedicato)', () => {
+  let sequelize;
+
+  const queryInterface = () => sequelize.getQueryInterface();
+
+  beforeAll(async () => {
+    sequelize = new Sequelize({
+      dialect: 'sqlite',
+      storage: ':memory:',
+      logging: false,
+    });
+    // Necessario per verificare davvero le FK (Sequelize lo imposta già, ma
+    // rendiamo il test esplicito).
+    await sequelize.query('PRAGMA foreign_keys = ON');
+  });
+
+  afterAll(async () => {
+    await sequelize.close();
+  });
+
+  test('up applica la migrazione iniziale e crea tutte le tabelle', async () => {
+    const result = await runMigrations({ sequelize, direction: 'up', quiet: true });
+
+    expect(result.applied).toEqual([INITIAL]);
+    expect(result.reverted).toEqual([]);
+
+    const tables = await queryInterface().showAllTables();
+    expect(tables).toEqual(expect.arrayContaining([META_TABLE, ...EXPECTED_TABLES]));
+  });
+
+  test('lo schema rispecchia modelli: colonne, nullability, default, unique, FK, indici', async () => {
+    const qi = queryInterface();
+
+    const areas = await qi.describeTable('Areas');
+    expect(areas).toMatchObject({
+      id: { primaryKey: true },
+      name: { allowNull: false, unique: true },
+      location: { type: 'JSON', allowNull: false },
+      description: { allowNull: true },
+      riskLevel: { allowNull: false, defaultValue: 'low' },
+      created_at: { allowNull: false },
+      updated_at: { allowNull: false },
+    });
+    // Il modello Area usa timestamp custom: NON devono esistere createdAt/updatedAt.
+    expect(areas.createdAt).toBeUndefined();
+    expect(areas.updatedAt).toBeUndefined();
+
+    const sensors = await qi.describeTable('Sensors');
+    expect(sensors).toMatchObject({
+      type: { allowNull: false },
+      name: { allowNull: false },
+      location: { type: 'JSON', allowNull: false },
+      status: { allowNull: false, defaultValue: 'active' },
+      AreaId: {
+        allowNull: true,
+        references: { model: 'Areas', key: 'id' },
+      },
+    });
+
+    const drones = await qi.describeTable('Drones');
+    expect(drones).toMatchObject({
+      model: { allowNull: false },
+      status: { defaultValue: 'available' },
+      batteryLevel: { allowNull: false },
+      payloadCapacity: { allowNull: false },
+      action: { defaultValue: 'patrol' },
+      identifier: { allowNull: true, unique: true },
+      online: { allowNull: false, defaultValue: false },
+      areaId: { allowNull: true, references: { model: 'Areas', key: 'id' } },
+      fireEventId: {
+        allowNull: true,
+        references: { model: 'FireEvents', key: 'id' },
+      },
+    });
+    expect(String(drones.batteryLevel.defaultValue)).toBe('100');
+    expect(String(drones.payloadCapacity.defaultValue)).toBe('0');
+
+    const fireEvents = await qi.describeTable('FireEvents');
+    expect(fireEvents).toMatchObject({
+      areaId: { allowNull: false, references: { model: 'Areas', key: 'id' } },
+      location: { allowNull: false },
+      severity: { allowNull: false },
+      status: { defaultValue: 'detected' },
+      detectedAt: { allowNull: false },
+      detectedBySensorId: {
+        allowNull: true,
+        references: { model: 'Sensors', key: 'id' },
+      },
+    });
+    expect(fireEvents.createdAt).toBeDefined();
+    expect(fireEvents.updatedAt).toBeDefined();
+
+    const weather = await qi.describeTable('WeatherData');
+    expect(weather.areaId.references).toEqual({ model: 'Areas', key: 'id' });
+    expect(weather.v_component_of_wind_10m).toBeDefined();
+
+    const users = await qi.describeTable('users');
+    expect(users).toMatchObject({
+      username: { allowNull: false, unique: true },
+      password: { allowNull: false },
+      role: { defaultValue: 'viewer' },
+    });
+
+    const refreshTokens = await qi.describeTable('refresh_tokens');
+    expect(refreshTokens.userId.references).toEqual({ model: 'users', key: 'id' });
+
+    const missions = await qi.describeTable('missions');
+    expect(missions.droneId.references).toEqual({ model: 'Drones', key: 'id' });
+    expect(missions.fireEventId.references).toEqual({ model: 'FireEvents', key: 'id' });
+    expect(missions.status.defaultValue).toBe('planned');
+    expect(missions.waypoints).toMatchObject({ type: 'JSON', allowNull: false });
+
+    const auditLogs = await qi.describeTable('audit_logs');
+    expect(auditLogs.createdAt).toBeDefined();
+    expect(auditLogs.updatedAt).toBeUndefined();
+
+    const droneData = await qi.describeTable('drone_data');
+    expect(droneData.createdAt).toBeUndefined();
+    expect(droneData.updatedAt).toBeUndefined();
+    expect(droneData.droneId).toMatchObject({ allowNull: false, type: 'VARCHAR(255)' });
+
+    const forest = await qi.describeTable('ForestData');
+    expect(forest.treeCover2000).toMatchObject({ allowNull: false });
+    expect(forest.loss).toMatchObject({ allowNull: false });
+    expect(forest.createdAt).toBeDefined();
+
+    // OnDelete/OnUpdate non sono esposti da describeTable su SQLite: li
+    // verifichiamo nel DDL reale.
+    const [sensorDdl] = await sequelize.query(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='Sensors'",
+      { type: QueryTypes.SELECT },
+    );
+    expect(sensorDdl.sql).toMatch(
+      /AreaId`?\s+INTEGER\s+REFERENCES\s+`?Areas`?\s*\(`?id`?\)\s+ON DELETE SET NULL ON UPDATE CASCADE/i,
+    );
+
+    const [fireEventDdl] = await sequelize.query(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='FireEvents'",
+      { type: QueryTypes.SELECT },
+    );
+    expect(fireEventDdl.sql).toMatch(
+      /areaId`?\s+INTEGER\s+NOT NULL\s+REFERENCES\s+`?Areas`?\s*\(`?id`?\)\s+ON DELETE CASCADE ON UPDATE CASCADE/i,
+    );
+
+    // Indice esplicito del modello FireEvent.
+    const indexes = await sequelize.query('PRAGMA index_list("FireEvents")', {
+      type: QueryTypes.SELECT,
+    });
+    expect(indexes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'fire_events_location', unique: 0 }),
+      ]),
+    );
+
+    // Le FK sono davvero enforced (non solo dichiarate).
+    await expect(
+      sequelize.query(
+        "INSERT INTO Sensors (type, name, location, status, AreaId, createdAt, updatedAt) " +
+          "VALUES ('thermal', 'orphan', '{}', 'active', 999, datetime('now'), datetime('now'))",
+      ),
+    ).rejects.toThrow(/FOREIGN KEY constraint failed/i);
+
+    // Unique constraint reale su Areas.name.
+    await sequelize.query(
+      "INSERT INTO Areas (name, location, riskLevel, created_at, updated_at) " +
+        "VALUES ('Etna', '{}', 'high', datetime('now'), datetime('now'))",
+    );
+    await expect(
+      sequelize.query(
+        "INSERT INTO Areas (name, location, riskLevel, created_at, updated_at) " +
+          "VALUES ('Etna', '{}', 'low', datetime('now'), datetime('now'))",
+      ),
+    ).rejects.toThrow(/UNIQUE constraint failed|Validation error/i);
+  });
+
+  test('up è idempotente e status riporta applied/pending', async () => {
+    const again = await runMigrations({ sequelize, direction: 'up', quiet: true });
+    expect(again.applied).toEqual([]);
+
+    const status = await runMigrations({ sequelize, direction: 'status', quiet: true });
+    expect(status.migrations).toContain(INITIAL);
+    expect(status.pending).toEqual([]);
+
+    const rows = await queryInterface().select(null, META_TABLE, {
+      attributes: ['name'],
+    });
+    expect(rows.map((row) => row.name)).toEqual([INITIAL]);
+  });
+
+  test('down annulla la migrazione, droppa le tabelle e svuota SequelizeMeta', async () => {
+    const result = await runMigrations({ sequelize, direction: 'down', quiet: true });
+
+    expect(result.reverted).toEqual([INITIAL]);
+
+    const tables = await queryInterface().showAllTables();
+    for (const table of EXPECTED_TABLES) {
+      expect(tables).not.toContain(table);
+    }
+    expect(tables).toContain(META_TABLE);
+
+    const rows = await queryInterface().select(null, META_TABLE, {
+      attributes: ['name'],
+    });
+    expect(rows).toEqual([]);
+
+    // Secondo down: no-op pulito.
+    const noop = await runMigrations({ sequelize, direction: 'down', quiet: true });
+    expect(noop.reverted).toEqual([]);
+
+    // Dopo il down la migrazione torna pending e può essere riapplicata.
+    const status = await runMigrations({ sequelize, direction: 'status', quiet: true });
+    expect(status.pending).toEqual([INITIAL]);
+
+    const reapply = await runMigrations({ sequelize, direction: 'up', quiet: true });
+    expect(reapply.applied).toEqual([INITIAL]);
+    const tablesAfter = await queryInterface().showAllTables();
+    expect(tablesAfter).toEqual(expect.arrayContaining(EXPECTED_TABLES));
+  });
+
+  test('--to applica solo le migrazioni richieste, in ordine, e rollback su errore', async () => {
+    // Directory temporanea con due migrazioni finte: la seconda deve poter
+    // essere filtrata con --to e, se fallisce, non lasciare né tabella né riga
+    // in SequelizeMeta (transazione per migrazione).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'migrate-test-'));
+    const first = path.join(dir, '20990101000000-first.js');
+    const failing = path.join(dir, '20990102000000-failing.js');
+    fs.writeFileSync(
+      first,
+      `'use strict';
+module.exports = {
+  up: (qi, Sequelize, { transaction }) =>
+    qi.createTable('FirstTable', { id: { type: Sequelize.INTEGER, primaryKey: true } }, { transaction }),
+  down: (qi, Sequelize, { transaction }) => qi.dropTable('FirstTable', { transaction }),
+};
+`,
+    );
+    fs.writeFileSync(
+      failing,
+      `'use strict';
+module.exports = {
+  up: async (qi, Sequelize, { transaction }) => {
+    await qi.createTable('ShouldRollback', { id: { type: Sequelize.INTEGER, primaryKey: true } }, { transaction });
+    throw new Error('boom');
+  },
+  down: (qi, Sequelize, { transaction }) => qi.dropTable('ShouldRollback', { transaction }),
+};
+`,
+    );
+
+    const isolated = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    try {
+      const upToFirst = await runMigrations({
+        sequelize: isolated,
+        direction: 'up',
+        to: path.basename(first),
+        migrationsDir: dir,
+        quiet: true,
+      });
+      expect(upToFirst.applied).toEqual(['20990101000000-first.js']);
+
+      await expect(
+        runMigrations({
+          sequelize: isolated,
+          direction: 'up',
+          migrationsDir: dir,
+          quiet: true,
+        }),
+      ).rejects.toThrow('boom');
+
+      const tables = await isolated.getQueryInterface().showAllTables();
+      expect(tables).toContain('FirstTable');
+      expect(tables).not.toContain('ShouldRollback');
+
+      const rows = await isolated
+        .getQueryInterface()
+        .select(null, META_TABLE, { attributes: ['name'] });
+      expect(rows.map((row) => row.name)).toEqual(['20990101000000-first.js']);
+
+      const status = await runMigrations({
+        sequelize: isolated,
+        direction: 'status',
+        migrationsDir: dir,
+        quiet: true,
+      });
+      expect(status.pending).toEqual(['20990102000000-failing.js']);
+    } finally {
+      await isolated.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

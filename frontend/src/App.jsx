@@ -12,6 +12,18 @@ function Protected({ children }) {
 }
 
 export default function App() {
+  const { initializing } = useAuth();
+
+  // Al boot il cookie HttpOnly viene scambiato con un access token: evitare un
+  // redirect a /login prima che il restore sia concluso.
+  if (initializing) {
+    return (
+      <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>
+        Caricamento sessione…
+      </div>
+    );
+  }
+
   return (
     <Routes>
       <Route path="/login" element={<Login />} />

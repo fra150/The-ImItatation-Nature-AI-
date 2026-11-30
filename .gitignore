@@ -164,3 +164,10 @@ REFACTORING_PLAN.md
 cosa fare.md
 diario02.md
 .claude/
+cosamancaonestamente.md
+diario03.md
+# Backup locali e artefatti E2E/Playwright
+backups/
+frontend/e2e/.tmp/
+frontend/playwright-report/
+frontend/test-results/

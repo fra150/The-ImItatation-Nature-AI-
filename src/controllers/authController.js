@@ -2,17 +2,20 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { Op } = require('sequelize');
+const { sequelize } = require('../config/database');
 const User = require('../models/user');
 const RefreshToken = require('../models/refreshToken');
 const environment = require('../config/environment');
 const logger = require('../utils/logger');
 const auditService = require('../services/auditService');
+const authCookie = require('../utils/authCookie');
 
 // Access token: breve (stateless, non revocabile finché non scade). Refresh
 // token: lungo ma REVOCABILE (riga a DB) — è lui il vero meccanismo di sessione;
 // vedi models/refreshToken.js per il perché si salva solo l'hash.
 const ACCESS_TOKEN_TTL = process.env.ACCESS_TOKEN_TTL || '15m';
 const REFRESH_TOKEN_TTL_DAYS = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 7);
+const REFRESH_TOKEN_TTL_MS = REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
 
 const hashToken = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
 
@@ -27,11 +30,21 @@ function signAccessToken(user) {
   );
 }
 
-async function issueRefreshToken(userId) {
+async function issueRefreshToken(userId, transaction) {
   const raw = crypto.randomBytes(40).toString('hex');
   const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
-  await RefreshToken.create({ tokenHash: hashToken(raw), userId, expiresAt });
+  await RefreshToken.create({ tokenHash: hashToken(raw), userId, expiresAt }, { transaction });
   return raw;
+}
+
+// Un refresh token revocato che ricompare è un segnale di furto (o di un
+// client che non rispetta la rotazione): revochiamo TUTTE le sessioni attive
+// dell'utente. Meglio un re-login che una sessione rubata ancora valida.
+async function revokeAllUserTokens(userId, transaction) {
+  return RefreshToken.update(
+    { revokedAt: new Date() },
+    { where: { userId, revokedAt: { [Op.is]: null } }, transaction },
+  );
 }
 
 /**
@@ -77,6 +90,11 @@ const login = async (req, res) => {
 
     const token = signAccessToken(user);
     const refreshToken = await issueRefreshToken(user.id);
+    // Il refresh token viaggia in cookie HttpOnly (non leggibile da JS). Il
+    // body lo espone solo per retrocompatibilità finché AUTH_REFRESH_IN_BODY
+    // non è `false`.
+    authCookie.setRefreshCookie(res, refreshToken, REFRESH_TOKEN_TTL_MS);
+    res.set('Cache-Control', 'no-store');
 
     // Contesto attore per l'audit (la login non passa da middleware/auth).
     req.userId = user.id;
@@ -92,7 +110,7 @@ const login = async (req, res) => {
 
     return res.json({
       token,
-      refreshToken,
+      ...(authCookie.refreshTokenExposedInBody() ? { refreshToken } : {}),
       expiresIn: ACCESS_TOKEN_TTL,
       user: { id: user.id, username: user.username, role: user.role },
     });
@@ -110,29 +128,56 @@ const login = async (req, res) => {
  */
 const refresh = async (req, res) => {
   try {
-    const { refreshToken } = req.body;
+    // Cookie HttpOnly come sorgente primaria; body solo per client legacy.
+    const refreshToken = authCookie.readRefreshToken(req);
     if (!refreshToken) {
+      authCookie.clearRefreshCookie(res);
       return res.status(400).json({ message: 'refreshToken is required' });
     }
 
     const record = await RefreshToken.findOne({ where: { tokenHash: hashToken(refreshToken) } });
-    if (!record || record.revokedAt || record.expiresAt < new Date()) {
+    if (!record || record.expiresAt < new Date()) {
+      authCookie.clearRefreshCookie(res);
+      return res.status(401).json({ message: 'Invalid or expired refresh token' });
+    }
+
+    if (record.revokedAt) {
+      await revokeAllUserTokens(record.userId);
+      logger.warn(`Refresh token reuse detected for user ${record.userId}: all active sessions revoked`);
+      authCookie.clearRefreshCookie(res);
       return res.status(401).json({ message: 'Invalid or expired refresh token' });
     }
 
     const user = await User.findByPk(record.userId);
     if (!user) {
+      authCookie.clearRefreshCookie(res);
       return res.status(401).json({ message: 'Invalid or expired refresh token' });
     }
 
-    record.revokedAt = new Date();
-    await record.save();
+    // Rotazione atomica: solo UN refresh può consumare il token. Se un'altra
+    // richiesta lo ha già consumato, affected === 0 → reuse-detection.
+    const newRefreshToken = await sequelize.transaction(async (transaction) => {
+      const [affected] = await RefreshToken.update(
+        { revokedAt: new Date() },
+        { where: { id: record.id, revokedAt: { [Op.is]: null } }, transaction },
+      );
+      if (affected === 0) return null;
+      return issueRefreshToken(user.id, transaction);
+    });
+
+    if (!newRefreshToken) {
+      await revokeAllUserTokens(user.id);
+      logger.warn(`Refresh token race/reuse for user ${user.id}: all active sessions revoked`);
+      authCookie.clearRefreshCookie(res);
+      return res.status(401).json({ message: 'Invalid or expired refresh token' });
+    }
 
     const newToken = signAccessToken(user);
-    const newRefreshToken = await issueRefreshToken(user.id);
+    authCookie.setRefreshCookie(res, newRefreshToken, REFRESH_TOKEN_TTL_MS);
+    res.set('Cache-Control', 'no-store');
     return res.json({
       token: newToken,
-      refreshToken: newRefreshToken,
+      ...(authCookie.refreshTokenExposedInBody() ? { refreshToken: newRefreshToken } : {}),
       expiresIn: ACCESS_TOKEN_TTL,
       user: { id: user.id, username: user.username, role: user.role },
     });
@@ -151,7 +196,10 @@ const refresh = async (req, res) => {
  */
 const logout = async (req, res) => {
   try {
-    const { refreshToken } = req.body || {};
+    const refreshToken = authCookie.readRefreshToken(req);
+    // Il cookie va comunque rimosso: un logout locale non deve lasciare una
+    // sessione riutilizzabile nel browser.
+    authCookie.clearRefreshCookie(res);
     let userId = null;
     if (refreshToken) {
       const record = await RefreshToken.findOne({ where: { tokenHash: hashToken(refreshToken) } });

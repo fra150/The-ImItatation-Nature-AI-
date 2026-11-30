@@ -11,6 +11,7 @@
 const jwt = require('jsonwebtoken');
 const logger = require('../utils/logger');
 const environment = require('../config/environment');
+const { buildCorsOptions } = require('../middleware/security');
 
 let io = null;
 
@@ -40,8 +41,10 @@ function socketAuth(socket, next) {
  */
 function initRealtime(httpServer, options = {}) {
   const { Server } = require('socket.io');
+  // Stessa allowlist dell'HTTP: niente `*` di default. Un Origin non
+  // consentito non riceve header CORS e il browser blocca il handshake.
   io = new Server(httpServer, {
-    cors: { origin: options.corsOrigin || '*', methods: ['GET', 'POST'] },
+    cors: options.cors || buildCorsOptions(),
   });
 
   io.use(socketAuth); // gate JWT su ogni connessione

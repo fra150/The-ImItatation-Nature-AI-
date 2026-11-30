@@ -1,0 +1,271 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { spawnSync } = require('child_process');
+const sqlite3 = require('sqlite3');
+
+const { runBackup } = require('../scripts/backup');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const tempDirs = [];
+
+function makeTempDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inai-backup-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function openSqlite(filePath, mode = sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE) {
+  return new Promise((resolve, reject) => {
+    const db = new sqlite3.Database(filePath, mode, (error) => {
+      if (error) reject(error);
+      else resolve(db);
+    });
+  });
+}
+
+function sqliteRun(db, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function onRun(error) {
+      if (error) reject(error);
+      else resolve(this);
+    });
+  });
+}
+
+function sqliteAll(db, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (error, rows) => {
+      if (error) reject(error);
+      else resolve(rows);
+    });
+  });
+}
+
+function closeSqlite(db) {
+  return new Promise((resolve, reject) => {
+    db.close((error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+async function createSourceDb(dir) {
+  const filePath = path.join(dir, 'source.sqlite');
+  const db = await openSqlite(filePath);
+  try {
+    await sqliteRun(db, 'CREATE TABLE areas (id INTEGER PRIMARY KEY, name TEXT NOT NULL, risk TEXT)');
+    await sqliteRun(db, 'CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL)');
+    await sqliteRun(db, 'INSERT INTO areas (name, risk) VALUES (?, ?)', ['Parco Etna', 'high']);
+    await sqliteRun(db, 'INSERT INTO areas (name, risk) VALUES (?, ?)', ['Gennargentu', 'medium']);
+    await sqliteRun(db, 'INSERT INTO users (username) VALUES (?)', ['francesco']);
+  } finally {
+    await closeSqlite(db);
+  }
+  return filePath;
+}
+
+async function readRestoredDb(gzPath, dir) {
+  const raw = zlib.gunzipSync(fs.readFileSync(gzPath));
+  const restoredPath = path.join(dir, `restored-${Date.now()}-${Math.random().toString(16).slice(2)}.sqlite`);
+  fs.writeFileSync(restoredPath, raw);
+  const db = await openSqlite(restoredPath, sqlite3.OPEN_READONLY);
+  return { db, restoredPath };
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('scripts/backup.js — SQLite', () => {
+  test('crea un .sqlite.gz riapribile e verificato, senza modificare la sorgente', async () => {
+    const dir = makeTempDir();
+    const source = await createSourceDb(dir);
+    const sourceBefore = fs.readFileSync(source);
+    const outDir = path.join(dir, 'backups');
+
+    const summary = await runBackup({
+      dialect: 'sqlite',
+      dbPath: source,
+      outDir,
+      retentionDays: 7,
+    });
+
+    expect(summary.ok).toBe(true);
+    expect(summary.dryRun).toBe(false);
+    expect(summary.dialect).toBe('sqlite');
+    expect(summary.file).toMatch(/backup-sqlite-\d{8}-\d{6}-\d{3}\.sqlite\.gz$/);
+    expect(fs.existsSync(summary.file)).toBe(true);
+    expect(summary.size).toBeGreaterThan(0);
+    expect(summary.size).toBe(fs.statSync(summary.file).size);
+    expect(summary.verification).toMatch(/integrity_check ok/);
+
+    // Nella cartella deve restare solo il backup finale: nessun tmp/verify.
+    expect(fs.readdirSync(outDir)).toEqual([path.basename(summary.file)]);
+
+    const { db, restoredPath } = await readRestoredDb(summary.file, dir);
+    try {
+      const integrity = await sqliteAll(db, 'PRAGMA integrity_check');
+      expect(integrity).toEqual([{ integrity_check: 'ok' }]);
+      const areas = await sqliteAll(db, 'SELECT name, risk FROM areas ORDER BY id');
+      expect(areas).toEqual([
+        { name: 'Parco Etna', risk: 'high' },
+        { name: 'Gennargentu', risk: 'medium' },
+      ]);
+      const users = await sqliteAll(db, 'SELECT username FROM users');
+      expect(users).toEqual([{ username: 'francesco' }]);
+    } finally {
+      await closeSqlite(db);
+      fs.rmSync(restoredPath, { force: true });
+    }
+
+    // VACUUM INTO su connessione read-only non deve toccare il DB di sviluppo.
+    expect(fs.readFileSync(source).equals(sourceBefore)).toBe(true);
+  });
+
+  test('applica la retention solo ai backup più vecchi e non tocca file estranei', async () => {
+    const dir = makeTempDir();
+    const source = await createSourceDb(dir);
+    const outDir = path.join(dir, 'backups');
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const oldBackup = path.join(outDir, 'backup-sqlite-20200101-000000-000.sqlite.gz');
+    const recentBackup = path.join(outDir, 'backup-sqlite-20260101-000000-000.sqlite.gz');
+    const unrelated = path.join(outDir, 'note-operative.txt');
+    fs.writeFileSync(oldBackup, 'old-dummy');
+    fs.writeFileSync(recentBackup, 'recent-dummy');
+    fs.writeFileSync(unrelated, 'non e un backup');
+    const tenDaysAgo = new Date(Date.now() - 10 * DAY_MS);
+    fs.utimesSync(oldBackup, tenDaysAgo, tenDaysAgo);
+    fs.utimesSync(unrelated, tenDaysAgo, tenDaysAgo);
+
+    const summary = await runBackup({
+      dialect: 'sqlite',
+      dbPath: source,
+      outDir,
+      retentionDays: 7,
+    });
+
+    expect(summary.removed).toEqual([path.basename(oldBackup)]);
+    expect(fs.existsSync(oldBackup)).toBe(false);
+    expect(fs.existsSync(recentBackup)).toBe(true);
+    expect(fs.existsSync(unrelated)).toBe(true);
+    expect(fs.existsSync(summary.file)).toBe(true);
+  });
+
+  test('dry-run non crea file né cartelle e non elimina nulla', async () => {
+    const dir = makeTempDir();
+    const source = await createSourceDb(dir);
+    const outDir = path.join(dir, 'backups');
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const oldBackup = path.join(outDir, 'backup-sqlite-20200101-000000-000.sqlite.gz');
+    fs.writeFileSync(oldBackup, 'old-dummy');
+    const tenDaysAgo = new Date(Date.now() - 10 * DAY_MS);
+    fs.utimesSync(oldBackup, tenDaysAgo, tenDaysAgo);
+    const before = fs.readdirSync(outDir).sort();
+
+    const summary = await runBackup({
+      dialect: 'sqlite',
+      dbPath: source,
+      outDir,
+      retentionDays: 1,
+      dryRun: true,
+    });
+
+    expect(summary.dryRun).toBe(true);
+    expect(summary.removed).toEqual([]);
+    expect(summary.wouldRemove).toEqual([path.basename(oldBackup)]);
+    expect(fs.existsSync(summary.file)).toBe(false);
+    expect(fs.readdirSync(outDir).sort()).toEqual(before);
+    expect(fs.existsSync(oldBackup)).toBe(true);
+
+    // Anche con una cartella inesistente il dry-run non deve crearla.
+    const missingOutDir = path.join(dir, 'non-esiste');
+    const missingSummary = await runBackup({
+      dialect: 'sqlite',
+      dbPath: source,
+      outDir: missingOutDir,
+      retentionDays: 7,
+      dryRun: true,
+    });
+    expect(missingSummary.wouldRemove).toEqual([]);
+    expect(fs.existsSync(missingOutDir)).toBe(false);
+  });
+
+  test('se il backup fallisce non applica la retention', async () => {
+    const dir = makeTempDir();
+    const outDir = path.join(dir, 'backups');
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const oldBackup = path.join(outDir, 'backup-sqlite-20200101-000000-000.sqlite.gz');
+    fs.writeFileSync(oldBackup, 'old-dummy');
+    const tenDaysAgo = new Date(Date.now() - 10 * DAY_MS);
+    fs.utimesSync(oldBackup, tenDaysAgo, tenDaysAgo);
+
+    await expect(
+      runBackup({
+        dialect: 'sqlite',
+        dbPath: path.join(dir, 'database-inesistente.sqlite'),
+        outDir,
+        retentionDays: 1,
+      }),
+    ).rejects.toMatchObject({ code: 'SQLITE_DB_MISSING', exitCode: 1 });
+
+    expect(fs.existsSync(oldBackup)).toBe(true);
+    expect(fs.readdirSync(outDir)).toEqual([path.basename(oldBackup)]);
+  });
+
+  test('pg_dump mancante -> exit code dedicato, nessuna cartella creata e nessuna password nel messaggio', async () => {
+    const dir = makeTempDir();
+    const outDir = path.join(dir, 'pg-backups');
+    const password = 'sup3r-segreto';
+
+    let error;
+    try {
+      await runBackup({
+        dialect: 'postgres',
+        databaseUrl: `postgresql://backup_user:${password}@127.0.0.1:5432/pilot_db`,
+        pgDumpBin: 'inai-pg_dump-inesistente-per-test',
+        outDir,
+        retentionDays: 7,
+      });
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeDefined();
+    expect(error.code).toBe('PG_DUMP_MISSING');
+    expect(error.exitCode).toBe(3);
+    expect(error.message).toMatch(/pg_dump/);
+    expect(error.message).not.toContain(password);
+    expect(fs.existsSync(outDir)).toBe(false);
+  });
+
+  test('CLI: node scripts/backup.js crea il backup ed esce con 0', async () => {
+    const dir = makeTempDir();
+    const source = await createSourceDb(dir);
+    const outDir = path.join(dir, 'cli-backups');
+    const env = { ...process.env, DB_DIALECT: 'sqlite', DB_STORAGE: source };
+    delete env.DATABASE_URL;
+
+    const result = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'backup.js'), '--out', outDir, '--retention-days', '7'],
+      { cwd: REPO_ROOT, env, encoding: 'utf8', timeout: 60000 },
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toMatch(/Backup sqlite completato/);
+    expect(result.stdout).toMatch(/Dimensione: \d+ byte/);
+
+    const files = fs.readdirSync(outDir).filter((name) => /^backup-sqlite-.*\.sqlite\.gz$/.test(name));
+    expect(files).toHaveLength(1);
+  });
+});

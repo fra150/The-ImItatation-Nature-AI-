@@ -1,59 +1,129 @@
 // Client API verso il backend (default http://localhost:3001; override con
-// VITE_API_URL). Allega il JWT salvato in localStorage sulle richieste e, se
-// scaduto (401), tenta UN rinnovo silenzioso via /auth/refresh prima di
-// arrendersi — l'access token ora vive poco (vedi ACCESS_TOKEN_TTL sul
-// backend), il refresh token è quello a vita lunga.
+// VITE_API_URL).
+//
+// Sicurezza: l'access token vive SOLO in memoria (niente localStorage), il
+// refresh token vive in un cookie HttpOnly impostato dal backend. Un XSS può
+// usare la sessione finché la tab resta aperta, ma non può leggere/esfiltrare
+// il refresh token (né riusarlo dopo la chiusura della tab).
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
-const token = () => localStorage.getItem('token');
-const refreshTokenValue = () => localStorage.getItem('refreshToken');
+let accessToken = null;
+let refreshPromise = null;
+let bootRestore = null;
 
-function clearSession() {
-  localStorage.removeItem('token');
-  localStorage.removeItem('refreshToken');
-  localStorage.removeItem('user');
+export const getAccessToken = () => accessToken;
+
+export function setAccessToken(value) {
+  accessToken = value || null;
 }
 
-// Single-flight: N richieste in 401 parallelo condividono UN solo refresh,
-// le altre attendono (evita thundering refresh + logout a cascata).
-let refreshPromise = null;
+function readStoredUser() {
+  try {
+    return JSON.parse(localStorage.getItem('user'));
+  } catch {
+    return null;
+  }
+}
 
-async function tryRefresh() {
+function storeUser(user) {
+  if (user && user.username) {
+    localStorage.setItem(
+      'user',
+      JSON.stringify({ id: user.id, username: user.username, role: user.role }),
+    );
+  } else {
+    localStorage.removeItem('user');
+  }
+}
+
+// Il refresh è fallito in modo definitivo (401/400): la sessione non è più
+// rinnovabile. Avvisa AuthProvider, che riporta l'utente al login.
+function clearSession() {
+  accessToken = null;
+  localStorage.removeItem('user');
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:logout'));
+}
+
+// Serializza il refresh tra TAB dello stesso browser quando Web Locks è
+// disponibile: due tab che partono insieme condividono lo stesso cookie, e due
+// refresh concorrenti farebbero scattare la reuse-detection lato server.
+// Senza Web Locks resta il single-flight per tab.
+function withRefreshLock(fn) {
+  if (
+    typeof navigator !== 'undefined'
+    && navigator.locks
+    && typeof navigator.locks.request === 'function'
+  ) {
+    return navigator.locks.request('inai-auth-refresh', fn);
+  }
+  return fn();
+}
+
+// Single-flight: N richieste in 401 parallelo (e il restore iniziale in
+// StrictMode) condividono UN solo refresh. Con la rotazione lato server due
+// refresh concorrenti con lo stesso cookie farebbero scattare la reuse
+// detection, revocando tutte le sessioni.
+async function requestRefresh() {
   if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
-    const rt = refreshTokenValue();
-    if (!rt) return false;
+  refreshPromise = withRefreshLock(async () => {
     try {
       const res = await fetch(BASE + '/auth/refresh', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: rt }),
+        body: JSON.stringify({}),
       });
-      // Rate-limit / errore rete transitorio: NON cancellare la sessione.
-      if (res.status === 429) return false;
-      if (!res.ok) throw new Error('refresh failed');
-      const data = await res.json();
-      if (!data?.token || !data?.refreshToken) throw new Error('refresh failed');
-      localStorage.setItem('token', data.token);
-      localStorage.setItem('refreshToken', data.refreshToken);
-      return true;
-    } catch (e) {
-      // Solo revoca/scadenza invalida la sessione; errori di rete la conservano.
-      if (e?.message === 'refresh failed') clearSession();
-      return false;
+      // Rate-limit / errore transitorio: NON cancellare la sessione locale.
+      if (res.status === 429) return { ok: false, transient: true };
+      if (!res.ok) {
+        clearSession();
+        return { ok: false };
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!data?.token) {
+        clearSession();
+        return { ok: false };
+      }
+      accessToken = data.token;
+      storeUser(data.user);
+      return { ok: true, token: data.token, user: data.user || readStoredUser() };
+    } catch {
+      // Rete assente: conserva lo stato locale e riprova alla prossima 401.
+      return { ok: false, transient: true };
     } finally {
       refreshPromise = null;
     }
-  })();
+  });
   return refreshPromise;
+}
+
+async function tryRefresh() {
+  const result = await requestRefresh();
+  return result.ok;
+}
+
+/**
+ * Ripristina la sessione al boot usando il solo cookie HttpOnly.
+ * Il risultato è memoizzato: in React StrictMode l'effetto di mount gira due
+ * volte e la seconda chiamata deve riusare lo stesso refresh.
+ * Ritorna `{ token, user }` oppure `null`.
+ */
+export function restoreSession() {
+  if (bootRestore) return bootRestore;
+  bootRestore = requestRefresh().then((result) => {
+    if (!result.ok) return null;
+    return { token: accessToken, user: readStoredUser() };
+  });
+  return bootRestore;
 }
 
 export async function api(path, { method = 'GET', body, auth = true, _retried = false } = {}) {
   const headers = { 'Content-Type': 'application/json' };
-  if (auth && token()) headers.Authorization = `Bearer ${token()}`;
+  if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const res = await fetch(BASE + path, {
     method,
     headers,
+    credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
   });
 
@@ -73,3 +143,4 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
 }
 
 export const API_BASE = BASE;
+export const readUser = readStoredUser;

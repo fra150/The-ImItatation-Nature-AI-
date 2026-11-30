@@ -1,0 +1,39 @@
+# Build context del backend: niente dipendenze locali, segreti o database.
+node_modules
+frontend/node_modules
+frontend/dist
+frontend
+.git
+.gitignore
+.github
+.opencode
+.claude
+.gstack
+
+# Database locale e artefatti runtime
+database.sqlite
+*.sqlite
+*.sqlite3
+logs
+*.log
+coverage
+
+# Segreti / dati locali (non devono MAI entrare nell'immagine)
+.env
+.env.*
+!.env.example
+secrets
+backups
+uploads
+
+# Materiale non necessario al runtime
+tests
+docs
+assets
+errori+combined
+filemd
+*.md
+!migrations/README.md
+Dockerfile
+.dockerignore
+docker-compose.yml
