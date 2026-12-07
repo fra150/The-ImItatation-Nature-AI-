@@ -1,13 +1,15 @@
-# Sicurezza HTTP: header, CORS, origin guard e refresh token
+# Sicurezza HTTP: header, CORS, origin guard, HTTPS e CSRF
 
 Questo documento descrive l'hardening HTTP implementato in
-`src/middleware/security.js` e il trasporto del refresh token in cookie
-HttpOnly (`src/utils/authCookie.js`). L'autorizzazione (RBAC) resta nei
-middleware `auth`/`rbac`.
+`src/middleware/security.js`, il redirect HTTPS (`src/middleware/httpsRedirect.js`),
+il token CSRF double-submit (`src/middleware/csrf.js`) e il trasporto del
+refresh token in cookie HttpOnly (`src/utils/authCookie.js`). L'autorizzazione
+(RBAC) resta nei middleware `auth`/`rbac`.
 
 Stato: middleware e cookie montati in `src/app.js` e coperti da
-`tests/security.test.js`, `tests/httpHardening.test.js` e
-`tests/authCookie.test.js`.
+`tests/security.test.js`, `tests/httpHardening.test.js`,
+`tests/authCookie.test.js`, `tests/csrf.test.js` e
+`tests/httpsRedirect.test.js`.
 
 ## Cosa è implementato
 
@@ -87,13 +89,70 @@ web di un altro origin legga le risposte o invii mutazioni con credenziali.
 - `GET`, `HEAD` e `OPTIONS` non vengono mai bloccati: i preflight CORS
   funzionano anche se il middleware viene montato prima di `cors`.
 
-**Limite CSRF esplicito**: l'access token resta un bearer in `Authorization`,
-non un cookie, quindi non è allegato automaticamente dalle richieste cross-site.
-L'unico endpoint autenticato dal cookie è `/auth/refresh` (e `/auth/logout`),
-protetto da `SameSite=Lax` (il cookie non parte su POST cross-site), path
-`/auth`, origin guard e rotazione single-use. Manca ancora un token CSRF
-double-submit/synchronizer esplicito: va aggiunto prima di considerare chiuso
-il capitolo CSRF, insieme a HTTPS obbligatorio.
+**Origin guard e CSRF**: l'access token resta un bearer in `Authorization`, non
+un cookie, quindi non è allegato automaticamente dalle richieste cross-site.
+L'unico endpoint autenticato dal cookie è `/auth/*` (refresh/logout), protetto
+da più livelli: `SameSite=Lax` (default), path `/auth`, origin guard e
+rotazione single-use. In aggiunta c'è ora un **token CSRF double-submit
+esplicito** (vedi sezione dedicata): ogni mutazione che porta il cookie di
+refresh deve inviare `X-CSRF-Token` identico al cookie `csrf_token`, altrimenti
+`403 {"message":"Invalid CSRF token"}`.
+
+## HTTPS obbligatorio
+
+`buildHttpsRedirect()` (`src/middleware/httpsRedirect.js`) chiude il buco del
+"cookie `Secure` su HTTP": con `FORCE_HTTPS=true` ogni richiesta non TLS
+riceve un **308** verso `https://<host><path>?<query>` (308 preserva metodo e
+body, a differenza di 301/302 per i POST). Note operative:
+
+- il flag è **esplicito** (non automatico su `NODE_ENV=production`) per
+  evitare redirect loop se il reverse proxy non è configurato;
+- dietro proxy impostare `TRUST_PROXY` (1 o numero di hop) così `req.secure`
+  riflette `X-Forwarded-Proto`; un `X-Forwarded-Proto: https` esplicito è
+  accettato come rete di sicurezza per proxy non elencati;
+- i probe `/health`, `/health/live`, `/health/ready` **restano in HTTP** di
+  default (Kubernetes/Compose li chiamano direttamente sul pod e un 308 li
+  farebbe fallire); `HTTPS_REDIRECT_INCLUDE_HEALTH=true` li include;
+- il 308 viene emesso **dopo** `securityHeaders`, quindi porta con sé HSTS e
+  gli altri header di sicurezza;
+- TLS, certificati e rinnovo restano responsabilità dell'infrastruttura: qui
+  non c'è terminazione TLS.
+
+## Token CSRF double-submit
+
+`src/middleware/csrf.js`:
+
+1. **Emissione** — `issueCsrfToken(res)` genera 32 byte casuali (64 hex) e li
+   imposta nel cookie `csrf_token` (`HttpOnly: false`, `SameSite` allineato al
+   cookie di refresh, `Secure` in produzione/`SameSite=None`, `Path=/`) e li
+   restituisce nel body. Avviene a **login**, a **refresh** (rotazione) e su
+   `GET /auth/csrf` (bootstrap quando il cookie è scaduto ma il refresh token
+   è ancora valido).
+2. **Validazione** — `buildCsrfGuard()` agisce solo su
+   `POST/PUT/PATCH/DELETE` e solo quando la richiesta porta il cookie
+   `refresh_token`. Richiede che `X-CSRF-Token` coincida col cookie
+   `csrf_token` con confronto timing-safe (`crypto.timingSafeEqual`). Senza
+   corrispondenza: `403`.
+3. **Perché double-submit** — un sito terzo non può leggere il cookie (CORS) né
+   impostare un header custom senza preflight consentito: la mutazione
+   cross-site fallisce anche con `SameSite=None`.
+4. **Cosa NON è protetto** — le richieste senza cookie di refresh (curl, job,
+   client bearer-only) passano: non hanno credenziali ambientali da sfruttare.
+   Le mutazioni API normali usano `Authorization: Bearer` e non sono
+   CSRF-able by design. `POST /auth/login` e `POST /auth/register` sono esenti
+   dal guard: non consumano il cookie di sessione e devono restare possibili
+   con un cookie ancora presente (re-login, cambio account, client API). La
+   login-CSRF residua è un rischio accettato e documentato.
+5. **Frontend** — `frontend/src/api.js` legge `csrf_token` da `document.cookie`
+   (stesso sito/porta diversa), lo allega su refresh/logout e, se manca, lo
+   richiede una volta a `GET /auth/csrf` (single-flight). Il token non è un
+   segreto di sessione: da solo non autentica nulla.
+6. `X-CSRF-Token` è stato aggiunto a `CORS_ALLOWED_HEADERS`, altrimenti il
+   preflight del browser bloccherebbe le richieste.
+
+Limite residuo dichiarato: il token è leggibile da JavaScript della stessa
+origine; un XSS attivo può leggere cookie e memoria e agire come l'utente. Il
+CSRF protegge dalle richieste cross-site, non dall'XSS.
 
 ## Refresh token in cookie HttpOnly
 
@@ -121,6 +180,10 @@ il capitolo CSRF, insieme a HTTPS obbligatorio.
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowlist CORS e origin guard, separata da virgole. Esempio produzione: `https://app.example.com,https://admin.example.com`. |
 | `ENABLE_HSTS` | non impostata | `true` forza HSTS anche fuori da `NODE_ENV=production`. Usare solo dietro HTTPS. |
 | `NODE_ENV` | non impostata | `production` abilita HSTS automaticamente. |
+| `FORCE_HTTPS` | `false` | `true` → 308 http→https su tutto tranne i probe `/health*`. Attivare in staging/prod con `TRUST_PROXY` corretto. |
+| `HTTPS_REDIRECT_INCLUDE_HEALTH` | `false` | `true` → redirect anche `/health*` (solo se i probe seguono i redirect). |
+| `CSRF_COOKIE_NAME` | `csrf_token` | Nome del cookie double-submit (leggibile da JS). |
+| `CSRF_HEADER_NAME` | `X-CSRF-Token` | Header richiesto sulle mutazioni cookie-authenticated. |
 
 Queste variabili sono già presenti in `.env.example`:
 
@@ -148,10 +211,12 @@ Ordine effettivo nel codice:
 app.use(requestId());
 app.use(accessLog());
 app.use(securityHeaders);
+app.use(buildHttpsRedirect());     // 308 http→https se FORCE_HTTPS=true
 app.use(cors(buildCorsOptions()));
 app.use(buildOriginGuard());
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 app.use(cookieParser());
+app.use(buildCsrfGuard());         // X-CSRF-Token su mutazioni cookie-auth
 app.use(rateLimiter);
 // ... route, 404 handler, error handler (ultimo)
 ```
@@ -171,11 +236,13 @@ Punti operativi:
 ## Test
 
 ```powershell
-npx jest tests/security.test.js --forceExit --runInBand
+npx jest tests/security.test.js tests/httpHardening.test.js `
+  tests/authCookie.test.js tests/csrf.test.js tests/httpsRedirect.test.js `
+  --forceExit --runInBand
 ```
 
-I test costruiscono una mini-app Express indipendente da `src/app.js` (nessun
-DB, nessun servizio in background) e verificano:
+I test costruiscono mini-app Express indipendenti da `src/app.js` (nessun DB,
+nessun servizio in background) e verificano:
 
 - header Helmet e CSP restrittiva;
 - assenza di `X-Powered-By`;
@@ -184,9 +251,12 @@ DB, nessun servizio in background) e verificano:
 - ACAO corretto per Origin consentita, assente per Origin non consentita;
 - POST cross-origin consentito, POST cross-origin bloccato con 403, POST senza
   Origin permesso;
-- preflight OPTIONS con 204 e header CORS;
+- preflight OPTIONS con 204 e header CORS (incluso `X-CSRF-Token`);
 - normalizzazione dell'allowlist e opzioni CORS (`credentials`, metodi,
-  `maxAge`, `optionsSuccessStatus`).
+  `maxAge`, `optionsSuccessStatus`);
+- 308 http→https, probe esclusi/inclusi, `X-Forwarded-Proto`;
+- CSRF: emissione cookie/token, 403 senza token o con token errato, confronto
+  timing-safe, esenzione login/register, montaggio reale in `src/app.js`.
 
 ## Minacce coperte
 
@@ -206,15 +276,12 @@ DB, nessun servizio in background) e verificano:
 
 ### P0 — da chiudere prima di un pilot con utenti reali
 
-1. **JWT e refresh token in `localStorage`.** Il frontend
-   (`frontend/src/api.js`) salva `token`, `refreshToken` e dati utente in
-   `localStorage`: qualsiasi XSS può esfiltrare entrambi. Migrare a cookie
-   `HttpOnly; Secure; SameSite` (o a un BFF) con access token breve, refresh
-   revocabile e rotazione. È la fase separata già prevista.
-2. **CSRF non completamente coperto.** L'origin guard è defense-in-depth, non
-   una soluzione CSRF: richieste senza `Origin` passano e i client non-browser
-   possono falsificarlo. Con i cookie serviranno `SameSite`, token CSRF e
-   verifica server-side dell'Origin. Non affidarsi a CORS come autorizzazione.
+1. **JWT in localStorage.** Già migrato: access token solo in memoria,
+   refresh in cookie HttpOnly. Resta da fare un pen test su XSS/sessione.
+2. **CSRF.** Coperto da token double-submit (`src/middleware/csrf.js`,
+   `tests/csrf.test.js`) oltre a `SameSite`, origin guard e rotazione. Resta
+   da verificare in staging con `SameSite=None` se frontend e API sono su siti
+   diversi. Non sostituisce il pen test.
 3. **Nessuna MFA/SSO.** Restano solo password (hash bcrypt) e JWT. Per
    admin/operator servono MFA (TOTP/WebAuthn) e, se il contesto lo richiede,
    SSO OIDC/SAML con gestione sessioni e revoca centralizzata.
@@ -252,8 +319,9 @@ DB, nessun servizio in background) e verificano:
     per processo: con più repliche il limite è per-pod e aggirabile. Per il
     pilot va bene un'istanza; in scala usare uno store condiviso (Redis).
 11. **HSTS e TLS.** HSTS non è preload e vale 180 giorni; abilitarlo solo se
-    tutto il dominio e i sottodomini sono HTTPS stabili. Terminazione TLS,
-    redirect HTTP→HTTPS e certificati restano a carico dell'infrastruttura.
+    tutto il dominio e i sottodomini sono HTTPS stabili. Con `FORCE_HTTPS=true`
+    l'app redirige già HTTP→HTTPS; terminazione TLS e certificati restano a
+    carico dell'infrastruttura.
 12. **CSP del frontend.** La CSP di questo modulo protegge solo le risposte
     dell'API. Il frontend Vite ha bisogno di header/CSP propri al layer di
     hosting; aggiungerli insieme alla migrazione cookie.
@@ -267,12 +335,13 @@ DB, nessun servizio in background) e verificano:
 
 ## Checklist minima per il pilot
 
-- [ ] `src/app.js` monta i middleware nell'ordine indicato e non usa più
+- [x] `src/app.js` monta i middleware nell'ordine indicato e non usa più
       `cors()` senza opzioni.
 - [ ] `CORS_ORIGINS` impostata sugli origin reali (HTTPS) in staging/prod.
-- [ ] `NODE_ENV=production` e TLS attivo; `ENABLE_HSTS` non forzato su HTTP.
-- [ ] Migrazione JWT da `localStorage` a cookie HttpOnly + protezione CSRF
-      pianificata e tracciata.
+- [ ] `NODE_ENV=production` e TLS attivo; `FORCE_HTTPS=true` con `TRUST_PROXY`
+      verificato; `ENABLE_HSTS` non forzato su HTTP.
+- [x] Migrazione JWT da `localStorage` a cookie HttpOnly + token CSRF
+      double-submit montato e testato.
 - [ ] MFA per admin/operator e tenant isolation decisi prima dell'onboarding.
 - [ ] Pen test, SBOM e piano di rotazione segreti pianificati con owner e data.
 - [ ] Socket.io allineato alla stessa allowlist CORS.

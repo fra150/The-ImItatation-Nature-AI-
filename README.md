@@ -139,7 +139,7 @@ Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/RUNBOOK.md
 - **Fire lifecycle is intentionally simplified**: any successful extinguishing-agent release on an assigned drone closes the fire. It is not a fire-physics simulation.
 - **Single-tenant.** RBAC exists, but there is no organization/tenant isolation, billing, SSO/MFA or admin console.
 - **Availability is single-instance.** SQLite or one PostgreSQL instance, in-memory rate limiting and in-memory Socket.io (no Redis adapter); no HA/PITR.
-- **Security is hardened but not certified.** HTTPS/redirect, a full CSRF token, rotation of secrets, a penetration test and dependency scanning are still open. `npm audit fix` removed the non-breaking advisories; 13 production advisories remain (mostly transitive or requiring major upgrades: `sharp`, `nodemailer`, `bcrypt`→`bcryptjs`, `sequelize`/Earth Engine). The critical `tar` advisory is install-time only via `bcrypt`'s native build chain.
+- **Security is hardened but not certified.** Cookie auth, CSRF double-submit, HTTPS redirect (`FORCE_HTTPS`), certificate/TLS setup, secret rotation, a penetration test and dependency scanning are still open. `npm audit fix` removed the non-breaking advisories; 13 production advisories remain (mostly transitive or requiring major upgrades: `sharp`, `nodemailer`, `bcrypt`→`bcryptjs`, `sequelize`/Earth Engine). The critical `tar` advisory is install-time only via `bcrypt`'s native build chain.
 - **PostgreSQL backup/restore is implemented but not verified here** (`pg_dump`/`pg_restore` absent from this machine); SQLite backup/restore was drilled successfully. Backups are not encrypted by the script.
 - **TensorFlow was removed.** The previous "AI model" trained on random data at every boot and was deleted along with `@tensorflow/tfjs-node`; the AI surface is Gemini-based and optional.
 
@@ -148,7 +148,7 @@ Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/RUNBOOK.md
 - [`docs/PILOT_READINESS.md`](docs/PILOT_READINESS.md) — honest matrix of the seven gaps and Phase A, with evidence and owners.
 - [`docs/RUNBOOK.md`](docs/RUNBOOK.md) — start/stop, migrations, backup/restore drills, JWT rotation, MQTT degraded mode, 429, disk/log incidents, incident response, handover checklists.
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — dev SQLite, PostgreSQL, Docker Compose, reverse proxy/TLS, pre-deploy checklist.
-- [`docs/SECURITY.md`](docs/SECURITY.md) — headers, CORS, origin guard, cookie refresh, CSRF limits.
+- [`docs/SECURITY.md`](docs/SECURITY.md) — headers, CORS, origin guard, HTTPS redirect, cookie refresh, CSRF double-submit.
 - [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — request id, structured logs, health probes.
 - [`docs/CI.md`](docs/CI.md) — backend/frontend/E2E pipeline.
 

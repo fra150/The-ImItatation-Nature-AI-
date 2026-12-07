@@ -15,7 +15,7 @@ const DEFAULT_CORS_ORIGINS = [
 ];
 
 const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
-const CORS_ALLOWED_HEADERS = ['Content-Type', 'Authorization', 'X-Request-Id'];
+const CORS_ALLOWED_HEADERS = ['Content-Type', 'Authorization', 'X-Request-Id', 'X-CSRF-Token'];
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

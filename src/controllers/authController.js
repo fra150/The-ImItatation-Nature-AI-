@@ -9,6 +9,7 @@ const environment = require('../config/environment');
 const logger = require('../utils/logger');
 const auditService = require('../services/auditService');
 const authCookie = require('../utils/authCookie');
+const csrf = require('../middleware/csrf');
 
 // Access token: breve (stateless, non revocabile finché non scade). Refresh
 // token: lungo ma REVOCABILE (riga a DB) — è lui il vero meccanismo di sessione;
@@ -94,6 +95,9 @@ const login = async (req, res) => {
     // body lo espone solo per retrocompatibilità finché AUTH_REFRESH_IN_BODY
     // non è `false`.
     authCookie.setRefreshCookie(res, refreshToken, REFRESH_TOKEN_TTL_MS);
+    // CSRF double-submit: token fresco in cookie leggibile + body, così il
+    // frontend può copiarlo nell'header X-CSRF-Token sulle mutazioni cookie.
+    const csrfToken = csrf.issueCsrfToken(res, REFRESH_TOKEN_TTL_MS);
     res.set('Cache-Control', 'no-store');
 
     // Contesto attore per l'audit (la login non passa da middleware/auth).
@@ -111,6 +115,7 @@ const login = async (req, res) => {
     return res.json({
       token,
       ...(authCookie.refreshTokenExposedInBody() ? { refreshToken } : {}),
+      csrfToken,
       expiresIn: ACCESS_TOKEN_TTL,
       user: { id: user.id, username: user.username, role: user.role },
     });
@@ -174,10 +179,12 @@ const refresh = async (req, res) => {
 
     const newToken = signAccessToken(user);
     authCookie.setRefreshCookie(res, newRefreshToken, REFRESH_TOKEN_TTL_MS);
+    const csrfToken = csrf.issueCsrfToken(res, REFRESH_TOKEN_TTL_MS);
     res.set('Cache-Control', 'no-store');
     return res.json({
       token: newToken,
       ...(authCookie.refreshTokenExposedInBody() ? { refreshToken: newRefreshToken } : {}),
+      csrfToken,
       expiresIn: ACCESS_TOKEN_TTL,
       user: { id: user.id, username: user.username, role: user.role },
     });
@@ -200,6 +207,7 @@ const logout = async (req, res) => {
     // Il cookie va comunque rimosso: un logout locale non deve lasciare una
     // sessione riutilizzabile nel browser.
     authCookie.clearRefreshCookie(res);
+    csrf.clearCsrfToken(res);
     let userId = null;
     if (refreshToken) {
       const record = await RefreshToken.findOne({ where: { tokenHash: hashToken(refreshToken) } });

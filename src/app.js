@@ -9,6 +9,8 @@ const { logger } = require('./utils/logger');
 const { initRealtime } = require('./services/realtimeService');
 const { securityHeaders, buildCorsOptions, buildOriginGuard } = require('./middleware/security');
 const { requestId, accessLog } = require('./middleware/requestContext');
+const { buildHttpsRedirect } = require('./middleware/httpsRedirect');
+const { buildCsrfGuard } = require('./middleware/csrf');
 const { liveness, healthSnapshot } = require('./services/healthService');
 
 const app = express();
@@ -43,16 +45,23 @@ if (process.env.TRUST_PROXY) {
   app.set('trust proxy', value === 'true' ? 1 : value === 'false' ? false : Number(value) || value);
 }
 
-// Ordine: request id → access log → header di sicurezza → CORS → blocco
-// Origin non consentite → body parsing → cookie → rate limit → route.
+// Ordine: request id → access log → header di sicurezza → redirect HTTPS
+// (se FORCE_HTTPS=true) → CORS → blocco Origin non consentite → body parsing →
+// cookie → guard CSRF → rate limit → route. Il redirect sta DOPO gli header
+// così anche la risposta 308 porta HSTS e gli altri header di sicurezza.
 app.use(requestId());
 app.use(accessLog());
 app.use(securityHeaders);
+app.use(buildHttpsRedirect());
 app.use(cors(buildCorsOptions()));
 app.use(buildOriginGuard());
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 // Necessario per leggere il refresh token dal cookie HttpOnly (/auth/refresh).
 app.use(cookieParser());
+// CSRF double-submit: sulle mutazioni che portano il cookie di refresh deve
+// arrivare anche X-CSRF-Token identico al cookie csrf_token. Le richieste
+// bearer-only / senza cookie (curl, job, test legacy) non sono toccate.
+app.use(buildCsrfGuard());
 const rateLimiter = require('./middleware/rateLimiter');
 app.use(rateLimiter);
 

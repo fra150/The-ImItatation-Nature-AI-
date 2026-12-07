@@ -3,7 +3,13 @@ const router = express.Router();
 const { body } = require('express-validator');
 const { validate } = require('../middleware/validator');
 const authController = require('../controllers/authController');
+const csrf = require('../middleware/csrf');
 const { cookieName } = require('../utils/authCookie');
+
+// Allineato al TTL del refresh token (default 7 giorni): il cookie CSRF deve
+// vivere quanto la sessione che protegge, non oltre.
+const CSRF_COOKIE_MAX_AGE_MS =
+  Number(process.env.REFRESH_TOKEN_TTL_DAYS || 7) * 24 * 60 * 60 * 1000;
 
 const registerValidations = [
   body('username')
@@ -35,6 +41,15 @@ const refreshValidations = [
     throw new Error('refreshToken is required');
   }),
 ];
+
+// Emette (o rinnova) il token CSRF double-submit. Il frontend lo chiama se
+// il cookie csrf_token è assente (es. dopo riavvio del browser con refresh
+// cookie ancora valido) prima di una mutazione cookie-authenticated.
+router.get('/csrf', (req, res) => {
+  const csrfToken = csrf.issueCsrfToken(res, CSRF_COOKIE_MAX_AGE_MS);
+  res.set('Cache-Control', 'no-store');
+  res.json({ csrfToken });
+});
 
 router.post('/register', validate(registerValidations), authController.register);
 router.post('/login', validate(loginValidations), authController.login);

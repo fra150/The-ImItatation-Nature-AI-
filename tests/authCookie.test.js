@@ -24,6 +24,23 @@ describe('Refresh token in cookie HttpOnly', () => {
     return raw.find((c) => c.startsWith('refresh_token=')) || null;
   };
 
+  const csrfCookieFrom = (res) => {
+    const raw = res.headers['set-cookie'] || [];
+    return raw.find((c) => c.startsWith('csrf_token=')) || null;
+  };
+
+  // Cookie di sessione + CSRF nello stesso header, come farebbe il browser.
+  const sessionCookieHeader = (res) =>
+    (res.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ');
+
+  // Mutazione cookie-authenticated: refresh cookie + X-CSRF-Token coerente.
+  const authedPost = (path, loginRes) =>
+    request(app)
+      .post(path)
+      .set('Cookie', sessionCookieHeader(loginRes))
+      .set('X-CSRF-Token', loginRes.body.csrfToken)
+      .send({});
+
   test('login imposta un cookie HttpOnly con Path=/auth e SameSite=Lax', async () => {
     const res = await login();
     expect(res.status).toBe(200);
@@ -41,24 +58,53 @@ describe('Refresh token in cookie HttpOnly', () => {
     expect(typeof res.body.refreshToken).toBe('string');
   });
 
-  test('POST /auth/refresh funziona col SOLO cookie (body vuoto)', async () => {
-    const loginRes = await login();
-    const cookie = refreshCookieFrom(loginRes);
+  test('login emette anche il cookie CSRF leggibile da JS (non HttpOnly)', async () => {
+    const res = await login();
+    expect(typeof res.body.csrfToken).toBe('string');
+    expect(res.body.csrfToken).toHaveLength(64);
 
-    const res = await request(app).post('/auth/refresh').set('Cookie', cookie).send({});
+    const cookie = csrfCookieFrom(res);
+    expect(cookie).toBeTruthy();
+    expect(cookie).not.toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/Path=\//i);
+  });
+
+  test('POST /auth/refresh funziona col cookie di sessione + CSRF (body vuoto)', async () => {
+    const loginRes = await login();
+    const res = await authedPost('/auth/refresh', loginRes);
     expect(res.status).toBe(200);
     expect(typeof res.body.token).toBe('string');
     expect(refreshCookieFrom(res)).toBeTruthy(); // nuovo cookie (rotazione)
+    expect(typeof res.body.csrfToken).toBe('string'); // token ruotato
+  });
+
+  test('POST /auth/refresh col solo cookie ma senza X-CSRF-Token -> 403', async () => {
+    const loginRes = await login();
+    const res = await request(app)
+      .post('/auth/refresh')
+      .set('Cookie', sessionCookieHeader(loginRes))
+      .send({});
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe('Invalid CSRF token');
+  });
+
+  test('POST /auth/refresh con X-CSRF-Token sbagliato -> 403', async () => {
+    const loginRes = await login();
+    const res = await request(app)
+      .post('/auth/refresh')
+      .set('Cookie', sessionCookieHeader(loginRes))
+      .set('X-CSRF-Token', 'f'.repeat(64))
+      .send({});
+    expect(res.status).toBe(403);
   });
 
   test('rotazione: il vecchio cookie non è più riutilizzabile', async () => {
     const loginRes = await login();
-    const oldCookie = refreshCookieFrom(loginRes);
-
-    const first = await request(app).post('/auth/refresh').set('Cookie', oldCookie).send({});
+    const first = await authedPost('/auth/refresh', loginRes);
     expect(first.status).toBe(200);
 
-    const reuse = await request(app).post('/auth/refresh').set('Cookie', oldCookie).send({});
+    // Riuso del vecchio token (stessi cookie e csrf del login).
+    const reuse = await authedPost('/auth/refresh', loginRes);
     expect(reuse.status).toBe(401);
     // In caso di token non valido il cookie viene ripulito.
     expect(refreshCookieFrom(reuse)).toMatch(/refresh_token=;/);
@@ -66,23 +112,22 @@ describe('Refresh token in cookie HttpOnly', () => {
 
   test('riuso di un token ruotato revoca l\'intera famiglia di sessioni', async () => {
     const loginRes = await login();
-    const oldCookie = refreshCookieFrom(loginRes);
 
-    const first = await request(app).post('/auth/refresh').set('Cookie', oldCookie).send({});
+    // Primo refresh: consuma il token e ne emette uno nuovo.
+    const first = await authedPost('/auth/refresh', loginRes);
     expect(first.status).toBe(200);
-    const newCookie = refreshCookieFrom(first);
-    expect(newCookie).toBeTruthy();
+    expect(refreshCookieFrom(first)).toBeTruthy();
 
     // Riuso del vecchio token: segnale di furto → 401.
-    const reuse = await request(app).post('/auth/refresh').set('Cookie', oldCookie).send({});
+    const reuse = await authedPost('/auth/refresh', loginRes);
     expect(reuse.status).toBe(401);
 
     // Anche il token "buono" appena emesso deve essere stato revocato.
-    const after = await request(app).post('/auth/refresh').set('Cookie', newCookie).send({});
+    const after = await authedPost('/auth/refresh', first);
     expect(after.status).toBe(401);
   });
 
-  test('il body resta supportato (client legacy)', async () => {
+  test('il body resta supportato (client legacy senza cookie/CSRF)', async () => {
     const loginRes = await login();
     const res = await request(app)
       .post('/auth/refresh')
@@ -96,15 +141,15 @@ describe('Refresh token in cookie HttpOnly', () => {
     expect(res.status).toBe(400);
   });
 
-  test('logout revoca il token del cookie e lo cancella', async () => {
+  test('logout revoca il token del cookie e cancella refresh + csrf', async () => {
     const loginRes = await login();
-    const cookie = refreshCookieFrom(loginRes);
 
-    const logoutRes = await request(app).post('/auth/logout').set('Cookie', cookie).send({});
+    const logoutRes = await authedPost('/auth/logout', loginRes);
     expect(logoutRes.status).toBe(200);
     expect(refreshCookieFrom(logoutRes)).toMatch(/refresh_token=;/);
+    expect(csrfCookieFrom(logoutRes)).toMatch(/csrf_token=;/);
 
-    const after = await request(app).post('/auth/refresh').set('Cookie', cookie).send({});
+    const after = await authedPost('/auth/refresh', loginRes);
     expect(after.status).toBe(401);
   });
 
@@ -117,10 +162,7 @@ describe('Refresh token in cookie HttpOnly', () => {
       expect(res.body.refreshToken).toBeUndefined();
       expect(refreshCookieFrom(res)).toBeTruthy();
 
-      const refreshed = await request(app)
-        .post('/auth/refresh')
-        .set('Cookie', refreshCookieFrom(res))
-        .send({});
+      const refreshed = await authedPost('/auth/refresh', res);
       expect(refreshed.status).toBe(200);
       expect(refreshed.body.refreshToken).toBeUndefined();
     } finally {

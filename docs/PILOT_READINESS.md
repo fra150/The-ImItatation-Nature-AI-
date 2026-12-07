@@ -63,8 +63,8 @@
 
 | Requisito | Stato | Evidenza | Owner suggerito |
 | --- | --- | --- | --- |
-| Refresh token in cookie HttpOnly | `in corso` | Backend: `src/utils/authCookie.js`, `tests/authCookie.test.js`, rotazione atomica + reuse-detection. Frontend migrato (`frontend/src/api.js`): access token in memoria, restore via cookie. Restano HTTPS obbligatorio e CSRF token | Backend + Frontend |
-| Helmet, CSP, CORS allowlist, origin guard, CSRF, HTTPS obbligatorio | `in corso` | `src/middleware/security.js` montato in `src/app.js`, `tests/security.test.js`; TLS/redirect e CSRF completo mancano; HSTS solo se configurato | Security + DevOps |
+| Refresh token in cookie HttpOnly | `fatto` | Backend: `src/utils/authCookie.js`, `tests/authCookie.test.js`, rotazione atomica + reuse-detection. Frontend migrato (`frontend/src/api.js`): access token in memoria, restore via cookie, CSRF su refresh/logout. Resta la verifica in staging con HTTPS reale | Backend + Frontend |
+| Helmet, CSP, CORS allowlist, origin guard, CSRF, HTTPS obbligatorio | `fatto` | `src/middleware/security.js` + `httpsRedirect.js` + `csrf.js` montati in `src/app.js`; test: `security.test.js`, `httpHardening.test.js`, `csrf.test.js`, `httpsRedirect.test.js`. TLS/certificati restano infrastrutturali; pen test ancora da fare | Security + DevOps |
 | MFA e SSO (OIDC/SAML) per enti pubblici | `da fare` | Nessuna implementazione | Security + Backend |
 | Isolamento multi-tenant vero | `da fare` | RBAC a ruoli, ma dati/flotta condivisi; nessuna organizzazione/tenant | Backend + Product |
 | Audit tamper-evident (hash chain/WORM) | `da fare` | `audit_logs` append-only applicativo, non crittograficamente concatenato | Backend + Security |
@@ -114,7 +114,7 @@
 | Requisito Fase A | Stato | Evidenza | Owner suggerito |
 | --- | --- | --- | --- |
 | 1. Docker compose + PostgreSQL + migrazioni | `in corso` | `docker-compose.yml`, Dockerfile, `docs/DEPLOYMENT.md`, migrations runner/schema iniziale e test presenti; stack non eseguito in questa sessione; sync solo in dev SQLite (`DB_SYNC=false` nel Compose) | DevOps + Backend |
-| 2. Auth cookie HttpOnly, Helmet/CSP, CORS allowlist, HTTPS | `in corso` | Cookie HttpOnly + rotazione/reuse-detection, Helmet/CSP, CORS allowlist e origin guard montati e testati; frontend migrato; mancano HTTPS/redirect, CSRF completo e pen test | Security + Frontend |
+| 2. Auth cookie HttpOnly, Helmet/CSP, CORS allowlist, HTTPS | `fatto` | Cookie HttpOnly + rotazione/reuse-detection, Helmet/CSP, CORS allowlist, origin guard, token CSRF double-submit e redirect HTTPS (`FORCE_HTTPS`) montati e testati; frontend aggiornato. Restano pen test e verifica in staging con TLS reale | Security + Frontend |
 | 3. Logging/metriche/Sentry + backup automatici | `in corso` | Logging strutturato, `X-Request-Id`, redazione e `/health/ready` presenti con test dedicati; backup SQLite verificato in questa sessione; metriche/Sentry/alerting e schedulazione non attivi | SRE |
 | 4. E2E in CI, lint, rimozione/fix TensorFlow | `in corso` | CI con job E2E Playwright (8/8 in locale); TensorFlow/training rimosso da codice e dipendenze; CI cloud e lint/typecheck non eseguiti/configurati | DevOps + QA |
 | 5. Staging pubblico + demo script | `da fare` | Nessuno staging pubblico; demo in README, non uno script/ambiente isolato | DevOps + Product |

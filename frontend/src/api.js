@@ -10,11 +10,46 @@ const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 let accessToken = null;
 let refreshPromise = null;
 let bootRestore = null;
+let csrfBootstrap = null;
+let csrfTokenMemory = null;
 
 export const getAccessToken = () => accessToken;
 
 export function setAccessToken(value) {
   accessToken = value || null;
+}
+
+// CSRF double-submit: il backend emette un cookie `csrf_token` leggibile da JS
+// (non HttpOnly) e si aspetta lo stesso valore nell'header X-CSRF-Token sulle
+// mutazioni autenticate da cookie (refresh, logout). Non è un segreto: senza il
+// cookie HttpOnly di refresh da solo non autentica nulla.
+function readCsrfToken() {
+  if (csrfTokenMemory) return csrfTokenMemory;
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+// Se il cookie CSRF manca (browser riavviato, cookie scaduto ma refresh token
+// ancora valido) lo richiede una volta sola, con single-flight.
+async function ensureCsrfToken() {
+  const existing = readCsrfToken();
+  if (existing) return existing;
+  if (!csrfBootstrap) {
+    csrfBootstrap = fetch(BASE + '/auth/csrf', { credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        const token = data.csrfToken || readCsrfToken();
+        if (token) csrfTokenMemory = token;
+        return token;
+      })
+      .catch(() => null)
+      .finally(() => {
+        csrfBootstrap = null;
+      });
+  }
+  return csrfBootstrap;
 }
 
 function readStoredUser() {
@@ -40,6 +75,7 @@ function storeUser(user) {
 // rinnovabile. Avvisa AuthProvider, che riporta l'utente al login.
 function clearSession() {
   accessToken = null;
+  csrfTokenMemory = null;
   localStorage.removeItem('user');
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:logout'));
 }
@@ -67,10 +103,13 @@ async function requestRefresh() {
   if (refreshPromise) return refreshPromise;
   refreshPromise = withRefreshLock(async () => {
     try {
+      const csrfToken = await ensureCsrfToken();
+      const headers = { 'Content-Type': 'application/json' };
+      if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
       const res = await fetch(BASE + '/auth/refresh', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({}),
       });
       // Rate-limit / errore transitorio: NON cancellare la sessione locale.
@@ -85,6 +124,7 @@ async function requestRefresh() {
         return { ok: false };
       }
       accessToken = data.token;
+      if (typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
       storeUser(data.user);
       return { ok: true, token: data.token, user: data.user || readStoredUser() };
     } catch {
@@ -120,6 +160,13 @@ export function restoreSession() {
 export async function api(path, { method = 'GET', body, auth = true, _retried = false } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  // Mutazioni autenticate da cookie (es. /auth/logout): serve il token CSRF.
+  // Login/register non hanno ancora credenziali ambientali e non lo richiedono.
+  const unsafe = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(method).toUpperCase());
+  if (unsafe && !headers.Authorization && path !== '/auth/login' && path !== '/auth/register') {
+    const csrfToken = await ensureCsrfToken();
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+  }
   const res = await fetch(BASE + path, {
     method,
     headers,
@@ -139,6 +186,7 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
     const msg = data.message || first?.msg || data.detail || data.error || `HTTP ${res.status}`;
     throw new Error(msg);
   }
+  if (data && typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
   return data;
 }
 

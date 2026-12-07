@@ -19,6 +19,8 @@ The-ImItatation-Nature-AI--main/
 │   │   ├── auth.js         # JWT verify + role check + requireOperatorMutations
 │   │   ├── rbac.js         # requireRole(admin/operator/viewer), dopo auth
 │   │   ├── security.js     # Helmet/CSP, CORS allowlist, Origin guard
+│   │   ├── httpsRedirect.js # 308 http->https se FORCE_HTTPS=true
+│   │   ├── csrf.js         # token double-submit (cookie + X-CSRF-Token)
 │   │   ├── requestContext.js # X-Request-Id, req.log, access log
 │   │   ├── validator.js + rateLimiter.js  # 400 {errors[]}; globale 2000/15min, auth 50/15min
 │   │   └── errorHandler.js # 500 generico + requestId, log con stack
@@ -28,7 +30,7 @@ The-ImItatation-Nature-AI--main/
 │   │   ├── auditLog.js     # registro append-only delle azioni
 │   │   └── index.js        # associazioni + CASCADE
 │   ├── routes/
-│   │   ├── authRoutes.js   # /register pubblico solo viewer, /login, /refresh, /logout
+│   │   ├── authRoutes.js   # /register pubblico solo viewer, /login, /refresh, /logout, GET /csrf
 │   │   ├── userRoutes.js   # admin-only mutazioni, validazione, sanitize password
 │   │   ├── incidentRoutes.js + missionRoutes.js  # montati con auth + RBAC operatore
 │   │   ├── opsRoutes.js    # GET /summary
@@ -69,7 +71,7 @@ The-ImItatation-Nature-AI--main/
 │   ├── DEPLOYMENT.md       # SQLite/Postgres/Docker/reverse proxy/checklist
 │   ├── RUNBOOK.md          # avvio, migrazioni, backup/restore, JWT, MQTT, 429, incidenti, checklist
 │   ├── PILOT_READINESS.md  # matrice onesta dei gap e criteri di accettazione
-│   ├── SECURITY.md         # header, CORS, origin guard, cookie refresh, limiti CSRF
+│   ├── SECURITY.md         # header, CORS, origin guard, HTTPS redirect, cookie refresh, CSRF double-submit
 │   ├── OBSERVABILITY.md    # request-id, log, health probe
 │   └── CI.md               # pipeline backend/frontend/E2E
 ├── Dockerfile + .dockerignore + docker-compose.yml  # backend non-root, Postgres, Mosquitto, profilo ui
