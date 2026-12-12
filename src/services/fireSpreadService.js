@@ -37,7 +37,7 @@ function windVectorToSpeedBearing(windU, windV) {
  * n'è nessuna (degradazione con grazia: niente vento = nessuna stima).
  */
 async function getLatestWeather(areaId) {
-  return WeatherData.findOne({ where: { areaId }, order: [['date', 'DESC']] });
+  return WeatherData.findOne({ where: { areaId }, order: [['date', 'DESC'], ['id', 'DESC']] });
 }
 
 /**
@@ -53,7 +53,7 @@ function estimateSpread({ windU, windV, severity, horizonMinutes = 60 }) {
 
   return {
     windSpeedMs: Number(speedMs.toFixed(2)),
-    bearingDeg: Math.round(bearingDeg),
+    bearingDeg: Math.round(bearingDeg) % 360,
     spreadRateMps: Number(spreadRateMps.toFixed(4)),
     horizonMinutes,
     projectedDistanceMeters: Math.round(projectedDistanceMeters),
@@ -71,12 +71,13 @@ function estimateSpread({ windU, windV, severity, horizonMinutes = 60 }) {
  */
 async function estimateSpreadForFireEvent(fireEvent, options = {}) {
   const weather = await getLatestWeather(fireEvent.areaId);
-  if (!weather || typeof weather.u_component_of_wind_10m !== 'number') {
+  if (!Number.isFinite(weather?.u_component_of_wind_10m) ||
+      !Number.isFinite(weather?.v_component_of_wind_10m)) {
     return { available: false, reason: 'no wind data for this area' };
   }
   const estimate = estimateSpread({
     windU: weather.u_component_of_wind_10m,
-    windV: weather.v_component_of_wind_10m ?? 0,
+    windV: weather.v_component_of_wind_10m,
     severity: fireEvent.severity,
     ...options,
   });

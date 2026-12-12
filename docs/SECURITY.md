@@ -108,8 +108,10 @@ body, a differenza di 301/302 per i POST). Note operative:
 - il flag è **esplicito** (non automatico su `NODE_ENV=production`) per
   evitare redirect loop se il reverse proxy non è configurato;
 - dietro proxy impostare `TRUST_PROXY` (1 o numero di hop) così `req.secure`
-  riflette `X-Forwarded-Proto`; un `X-Forwarded-Proto: https` esplicito è
-  accettato come rete di sicurezza per proxy non elencati;
+  riflette `X-Forwarded-Proto` solo se Express considera attendibile il proxy.
+  Il proxy deve sovrascrivere l'header ricevuto dal client. Se si usa un
+  numero di hop, impedire l'accesso diretto al backend e verificare che
+  non esistano percorsi più brevi. Senza proxy fidato l'header è ignorato.
 - i probe `/health`, `/health/live`, `/health/ready` **restano in HTTP** di
   default (Kubernetes/Compose li chiamano direttamente sul pod e un 308 li
   farebbe fallire); `HTTPS_REDIRECT_INCLUDE_HEALTH=true` li include;

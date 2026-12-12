@@ -11,7 +11,7 @@ let Mission = models.Mission || null;
 if (!Mission) {
   try {
     Mission = require('../src/models/mission');
-  } catch (error) {
+  } catch {
     Mission = null;
   }
 }

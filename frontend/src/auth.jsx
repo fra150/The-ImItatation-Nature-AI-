@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { api, getAccessToken, readUser, restoreSession, setAccessToken } from './api';
+import { api, getAccessToken, logoutSession, readUser, restoreSession, setAccessToken } from './api';
 
 const AuthCtx = createContext(null);
 
@@ -19,6 +19,11 @@ export function AuthProvider({ children }) {
       setUser(null);
     };
     window.addEventListener('auth:logout', onLogout);
+    const onRefresh = () => {
+      setToken(getAccessToken());
+      setUser(readUser());
+    };
+    window.addEventListener('auth:refresh', onRefresh);
 
     if (!getAccessToken()) {
       restoreSession().then((session) => {
@@ -39,6 +44,7 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
       window.removeEventListener('auth:logout', onLogout);
+      window.removeEventListener('auth:refresh', onRefresh);
     };
   }, []);
 
@@ -65,22 +71,8 @@ export function AuthProvider({ children }) {
     return login(username, password);
   }
 
-  async function logout() {
-    // Il backend revoca il refresh token letto dal cookie e cancella il cookie.
-    // Best-effort: il logout locale avviene comunque (es. rete assente).
-    try {
-      await api('/auth/logout', { method: 'POST', auth: false });
-    } catch {
-      // ignorato: la sessione locale va comunque chiusa
-    }
-    setAccessToken(null);
-    localStorage.removeItem('user');
-    setToken(null);
-    setUser(null);
-  }
-
   return (
-    <AuthCtx.Provider value={{ token, user, initializing, login, register, logout }}>
+    <AuthCtx.Provider value={{ token, user, initializing, login, register, logout: logoutSession }}>
       {children}
     </AuthCtx.Provider>
   );

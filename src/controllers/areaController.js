@@ -4,8 +4,6 @@ const Drone = require('../models/drone');
 const Fire = require('../models/fireEvents');
 const { body, validationResult } = require('express-validator');
 const logger = require('../utils/logger');
-const NotificationService = require('../services/notificationService');
-const AnalysisService = require('../services/aiAnalysisService');
 const geminiService = require('../services/geminiService');
 const {trainSupervisedClassifier,} = require('../services/classificationService/supervisedClassification');
 const {trainUnsupervisedClusterer,} = require('../services/classificationService/unsupervisedClassification');
@@ -47,18 +45,12 @@ const monitorAreaai = async (req, res) => {
       return res.status(404).json({ error: 'Area not found' });
     }
     // Simulate real-time monitoring
-    const monitoringData = await simulateMonitoring(area);
+    const monitoringData = await simulateMonitoring();
     // Analyze data using the Gemini service
     const analysis = await geminiService.analyzeData(monitoringData);
-    if (analysis.fireDetected) {
-      await NotificationService.sendAlert({
-        areaId: area.id,
-        message: `Potential fire detected in area ${area.name}`,
-        severity: 'high',
-      });
-    }
 
-    res.json({ area, monitoringData, analysis });
+
+    res.json({ area, monitoringData, simulated: true, analysis });
   } catch (error) {
     logger.error('Error during area monitoring:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -287,19 +279,16 @@ const monitorArea = async (req, res) => {
     }
 
     // Simulate real-time monitoring
-    const monitoringData = await simulateMonitoring(area);
+    const monitoringData = await simulateMonitoring();
 
-    // Analyze data and send notifications if necessary
-    const analysis = await AnalysisService.analyzeData(monitoringData);
-    if (analysis.fireDetected) {
-      await NotificationService.sendAlert({
-        areaId: area.id,
-        message: `Potential fire detected in area ${area.name}`,
-        severity: 'high',
-      });
-    }
+    // Letture simulate e incidenti registrati sono due fonti distinte.
+    const activeCount = await Fire.count({
+      where: { areaId: area.id, status: ['detected', 'in_progress'] },
+    });
+    const analysis = { fireDetected: activeCount > 0, activeCount, source: 'database' };
 
-    res.json({ area, monitoringData, analysis });
+
+    res.json({ area, monitoringData, simulated: true, analysis });
   } catch (error) {
     logger.error('Error during area monitoring:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -309,7 +298,7 @@ const monitorArea = async (req, res) => {
 /**
  * Simulate monitoring of an area.
  */
-const simulateMonitoring = async (area) => {
+const simulateMonitoring = async () => {
   // This is just a simplified simulation. In a real system,
   // this data would come from actual sensors and drones.
   return {
@@ -332,13 +321,3 @@ module.exports = {
   classifyareaController,
   clusterareaController,
 };
-
-/* I have created a controller to handle operations related to areas in a fire monitoring and management system. The controller includes the following features:
-I also inserted two classification  supervised and unsupervised examples both linked to service classificationService,they are just two incomplete examples.
-Creating a new area: I have defined a createArea function that accepts area data as input, validates the data using the validateAreaData middleware, checks if an area with the same name already exists, and if not, creates a new area in the database. It also associates sensors with the area and plans resources (drones) for the area.
-Retrieving all areas: I have defined a getAllAreas function that retrieves all areas from the database and returns them as a response.
-Retrieving a specific area: I have defined a getArea function that accepts the ID of an area as input, retrieves the area from the database, and returns it as a response.
-Updating an existing area: I have defined an updateArea function that accepts the ID of an area and the new area data as input, validates the data using the validateAreaData middleware, retrieves the area from the database, updates the area data, and recalculates the resource planning.
-Deleting an area: I have defined a deleteArea function that accepts the ID of an area as input, retrieves the area from the database, and deletes it.
-Monitoring an area: I have defined a monitorArea function that accepts the ID of an area as input, retrieves the area from the database, simulates real-time monitoring, and analyzes the data using the AnalysisService. If a potential fire is detected, it sends a notification using the NotificationService.
-The validateAreaData middleware has been added to validate input data before creating or updating an area. A centralized error handler has been added to capture and log errors. The planResourcesForArea function has been added to simulate assigning drones to an area. The monitorArea function has been improved to use the AnalysisService and NotificationService. Finally, the monitorareaai function has been added to use the @geminiService for analyzing monitoring data.*/

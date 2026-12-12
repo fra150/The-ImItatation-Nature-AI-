@@ -42,7 +42,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Solo i file prodotti da questo script sono candidati alla retention: un
 // `notes.txt` o un dump copiato a mano nella stessa cartella non vengono
 // mai cancellati.
-const BACKUP_FILE_RE = /^backup-(?:sqlite|postgres)-\d{8}-\d{6}-\d{3}\.(?:sqlite\.gz|dump)$/;
+const BACKUP_FILE_RE = /^backup-(?:sqlite-\d{8}-\d{6}-\d{3}\.sqlite\.gz|postgres-\d{8}-\d{6}-\d{3}\.dump)$/;
 
 const EXIT_CODES = Object.freeze({
   OK: 0,
@@ -163,7 +163,7 @@ function resolveDialect(options = {}) {
   const configured = String(process.env.DB_DIALECT || '').trim().toLowerCase();
   if (configured === 'sqlite') return 'sqlite';
   if (configured === 'postgres' || configured === 'postgresql') return 'postgres';
-  if (!configured && process.env.DATABASE_URL) return 'postgres';
+  if (!configured) return options.databaseUrl || process.env.DATABASE_URL?.trim() ? 'postgres' : 'sqlite';
   if (configured === 'mysql' || configured === 'mariadb') {
     throw new BackupError(
       `Dialect "${configured}" non supportato da questo script (sqlite|postgres). ` +
@@ -233,7 +233,7 @@ function resolvePostgresTarget(options = {}) {
       });
     }
     return {
-      host: url.hostname || undefined,
+      host: url.hostname.replace(/^\[|\]$/g, '') || undefined,
       port: url.port || undefined,
       user: decode(url.username) || undefined,
       password: decode(url.password) || undefined,
@@ -487,7 +487,7 @@ async function backupSqlite(options, artifact) {
   await assertFileDoesNotExist(artifact.tmpPath, 'File temporaneo di backup');
   await assertFileDoesNotExist(artifact.finalPath, 'Backup di output');
 
-  let finalWritten = false;
+  const staged = artifact.tmpPath + '.gz';
   try {
     await vacuumInto(sourcePath, artifact.tmpPath);
     // Verifica del file SQLite appena creato, PRIMA di comprimerlo.
@@ -495,12 +495,11 @@ async function backupSqlite(options, artifact) {
 
     const raw = await fsp.readFile(artifact.tmpPath);
     const compressed = await gzip(raw);
-    await fsp.writeFile(artifact.finalPath, compressed, { flag: 'wx', mode: 0o600 });
-    finalWritten = true;
-    await fsp.chmod(artifact.finalPath, 0o600).catch(() => {});
+    await fsp.writeFile(staged, compressed, { flag: 'wx', mode: 0o600 });
 
     // E verifica del gzip prodotto (decompressione + riapertura SQLite).
-    await verifyGzippedSqlite(artifact.finalPath, options.outDir);
+    await verifyGzippedSqlite(staged, path.dirname(staged));
+    await fsp.rename(staged, artifact.finalPath);
 
     const finalStat = await fsp.stat(artifact.finalPath);
     return {
@@ -513,8 +512,7 @@ async function backupSqlite(options, artifact) {
   } catch (error) {
     // Non lasciare file parziali/ambigui: un backup che non passa la verifica
     // non deve sembrare valido né essere preso dalla retention come buono.
-    await safeUnlink(artifact.tmpPath).catch(() => {});
-    if (finalWritten) await safeUnlink(artifact.finalPath).catch(() => {});
+    await safeUnlink(staged).catch(() => {});
     if (error instanceof BackupError) throw error;
     throw new BackupError(`Backup SQLite fallito: ${error.message}`, {
       code: 'SQLITE_BACKUP_FAILED',
@@ -693,15 +691,16 @@ async function listBackupFiles(outDir) {
   return files.sort((a, b) => a.mtimeMs - b.mtimeMs);
 }
 
-async function planRetention(outDir, retentionDays, now = new Date()) {
+async function planRetention(outDir, retentionDays, now = new Date(), dialect, protectedPath) {
   if (!retentionDays) return []; // 0 = retention disabilitata
   const cutoff = now.getTime() - retentionDays * DAY_MS;
   const files = await listBackupFiles(outDir);
-  return files.filter((file) => file.mtimeMs < cutoff);
+  return files.filter((file) => file.mtimeMs < cutoff && file.path !== protectedPath
+    && (!dialect || file.name.startsWith('backup-' + dialect + '-')));
 }
 
-async function applyRetention(outDir, retentionDays, now = new Date()) {
-  const expired = await planRetention(outDir, retentionDays, now);
+async function applyRetention(outDir, retentionDays, now = new Date(), dialect, protectedPath) {
+  const expired = await planRetention(outDir, retentionDays, now, dialect, protectedPath);
   const removed = [];
   for (const file of expired) {
     await fsp.unlink(file.path);
@@ -720,7 +719,7 @@ async function runBackup(rawOptions = {}) {
   const artifact = buildArtifactPaths(options.outDir, dialect, options.now);
 
   if (options.dryRun) {
-    const wouldRemove = (await planRetention(options.outDir, options.retentionDays, options.now))
+    const wouldRemove = (await planRetention(options.outDir, options.retentionDays, options.now, dialect, artifact.finalPath))
       .map((file) => file.name);
     return {
       ok: true,
@@ -754,9 +753,18 @@ async function runBackup(rawOptions = {}) {
     });
   }
 
-  const result = dialect === 'sqlite'
-    ? await backupSqlite(options, artifact)
-    : await backupPostgres(options, artifact, pgVersion);
+  // Un solo processo per timestamp, con file intermedi isolati.
+  const staging = path.join(options.outDir, '.' + artifact.base + '.work');
+  await fsp.mkdir(staging, { mode: 0o700 });
+  artifact.tmpPath = path.join(staging, path.basename(artifact.tmpPath));
+  let result;
+  try {
+    result = dialect === 'sqlite'
+      ? await backupSqlite(options, artifact)
+      : await backupPostgres(options, artifact, pgVersion);
+  } finally {
+    await fsp.rmdir(staging).catch(() => {});
+  }
 
   // Retention SOLO dopo un backup riuscito e verificato. Se la pulizia fallisce
   // (permessi, file bloccato) il backup resta valido: lo segnaliamo a parte,
@@ -764,7 +772,7 @@ async function runBackup(rawOptions = {}) {
   let removed = [];
   let retentionError = null;
   try {
-    removed = await applyRetention(options.outDir, options.retentionDays, options.now);
+    removed = await applyRetention(options.outDir, options.retentionDays, options.now, dialect, artifact.finalPath);
   } catch (error) {
     retentionError = error.message;
   }

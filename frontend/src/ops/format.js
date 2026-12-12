@@ -1,3 +1,5 @@
+import { parseCoords } from './incidents/geo.js';
+
 // Etichette e formattazione condivise dalla console ops.
 export const ROLE_LABEL = { admin: 'Amministratore', operator: 'Operatore', viewer: 'Osservatore' };
 export const DRONE_STATUS_LABEL = { available: 'Disponibile', in_use: 'In missione', maintenance: 'Manutenzione' };
@@ -52,8 +54,9 @@ export function timeAgo(value) {
 }
 
 export function coordsText(lat, lng) {
-  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return 'coordinate assenti';
-  return `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`;
+  const point = parseCoords({ latitude: lat, longitude: lng });
+  if (!point) return 'coordinate assenti';
+  return `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`;
 }
 
 export function errorMessage(error) {

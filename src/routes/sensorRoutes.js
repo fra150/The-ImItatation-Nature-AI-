@@ -1,5 +1,5 @@
 const express = require('express');
-const { check } = require('express-validator');
+const { body } = require('express-validator');
 const router = express.Router();
 const sensorController = require('../controllers/sensorController');
 const { validate } = require('../middleware/validator');
@@ -8,17 +8,17 @@ const { validate } = require('../middleware/validator');
 router.post(
   '/',
   validate([
-    check('name').notEmpty().withMessage('Name is required'),
-    check('type').notEmpty().withMessage('Type is required'),
-    check('location').notEmpty().withMessage('Location is required'),
-    check('status').notEmpty().withMessage('Status is required'),
-    check('softwareVersion').notEmpty().withMessage('Software version is required'),
-    check('firmwareVersion').notEmpty().withMessage('Firmware version is required'),
-    check('hardwareVersion').notEmpty().withMessage('Hardware version is required'),
-    check('manufacturer').notEmpty().withMessage('Manufacturer is required'),
-    check('model').notEmpty().withMessage('Model is required'),
-    check('serialNumber').notEmpty().withMessage('Serial number is required'),
-    check('description').notEmpty().withMessage('Description is required'),
+    body('name').notEmpty().withMessage('Name is required'),
+    body('type').notEmpty().withMessage('Type is required'),
+    body('location').notEmpty().withMessage('Location is required'),
+    body('status').notEmpty().withMessage('Status is required'),
+    body('softwareVersion').notEmpty().withMessage('Software version is required'),
+    body('firmwareVersion').notEmpty().withMessage('Firmware version is required'),
+    body('hardwareVersion').notEmpty().withMessage('Hardware version is required'),
+    body('manufacturer').notEmpty().withMessage('Manufacturer is required'),
+    body('model').notEmpty().withMessage('Model is required'),
+    body('serialNumber').notEmpty().withMessage('Serial number is required'),
+    body('description').notEmpty().withMessage('Description is required'),
   ]),
   sensorController.createSensor,
 );

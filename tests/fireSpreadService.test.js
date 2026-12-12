@@ -30,6 +30,10 @@ describe('fireSpreadService — windVectorToSpeedBearing', () => {
 });
 
 describe('fireSpreadService — estimateSpread', () => {
+  test('la rotta arrotondata a nord è 0°, sempre sotto 360°', () => {
+    expect(estimateSpread({ windU: -0.01, windV: 10 }).bearingDeg).toBe(0);
+  });
+
   test('vento più forte -> tasso di propagazione maggiore, a parità di severità', () => {
     const calmo = estimateSpread({ windU: 1, windV: 0, severity: 'medium' });
     const forte = estimateSpread({ windU: 15, windV: 0, severity: 'medium' });

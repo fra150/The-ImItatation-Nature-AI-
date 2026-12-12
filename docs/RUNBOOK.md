@@ -310,9 +310,9 @@ Cosa fa prima di dichiarare il successo:
    e ripete `integrity_check`, poi elimina il temporaneo.
 2. PostgreSQL: esegue `pg_dump --format=custom --no-owner --no-acl`, controlla
    che il file non sia vuoto e che inizi con l'header `PGDMP`, poi rinomina.
-3. Solo a backup riuscito applica la retention: elimina i file
+3. Dopo la verifica applica la retention solo al motore appena salvato. Elimina i file
    `backup-(sqlite|postgres)-...` più vecchi di N giorni nella `--out`. File
-   estranei e backup nuovi non vengono toccati.
+   estranei e backup nuovi restano intatti. Usare una cartella separata per ogni database dello stesso motore.
 
 Output atteso (esempio reale su copia temporanea del DB di sviluppo):
 
@@ -895,3 +895,19 @@ Da compilare e conservare (nome, data/ora, commit):
 - Nessun pen test, certificazione, DPA o staging pubblico: vedere
   [`PILOT_READINESS.md`](./PILOT_READINESS.md). Questo runbook non rende il
   sistema idoneo all'uso safety-critical.
+
+## Prova locale di ripristino PostgreSQL · 12 dicembre 2026
+
+Dalla radice del progetto eseguire `node scripts/restore-drill.js` con Docker
+attivo e Compose con supporto a `!reset` (verificato con v5.6.1).
+Lo script crea un progetto casuale senza porte pubblicate, avvia PostgreSQL 16,
+Mosquitto, frontend Nginx e backend, esegue le migrazioni e controlla `/health/ready`.
+Inserisce 1.000 utenti sintetici, usa `pg_dump -Fc` nel container e ripristina
+in un secondo database. Confronta elenco delle tabelle pubbliche, conteggio
+utenti e checksum dei nomi ordinati per ID. Alla fine rimuove i volumi del
+progetto temporaneo. In caso di interruzione controllare il nome del progetto
+stampato all’avvio prima di rimuovere eventuali risorse residue.
+
+La misura include creazione DB, restore e controlli. Esclude dump, trasferimento,
+riavvio del servizio e cambio di database. Il test locale non valida i backup
+off-site, il comando backup.js sull’host o il tempo di ripresa in staging.

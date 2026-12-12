@@ -31,14 +31,16 @@ function parseCoords(value) {
   if (typeof value === 'object') {
     const lat = value.latitude ?? value.lat;
     const lng = value.longitude ?? value.lng ?? value.lon;
-    return Number.isFinite(lat) && Number.isFinite(lng)
+    return Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180
       ? { latitude: lat, longitude: lng }
       : null;
   }
   if (typeof value === 'string') {
-    const parts = value.split(',').map((s) => parseFloat(s.trim()));
-    if (parts.length === 2 && parts.every(Number.isFinite)) {
-      return { latitude: parts[0], longitude: parts[1] };
+    const parts = value.split(',').map((s) => s.trim());
+    // Non interpretare etichette come "37 strada, 12 zona" come coordinate.
+    const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+    if (parts.length === 2 && parts.every((part) => decimal.test(part))) {
+      return parseCoords({ latitude: Number(parts[0]), longitude: Number(parts[1]) });
     }
   }
   return null;
@@ -64,7 +66,10 @@ async function createFireEvent({
   if (areaId == null) {
     throw new Error('areaId is required to create a fire event');
   }
-  const hasCoords = Number.isFinite(latitude) && Number.isFinite(longitude);
+  const hasCoords = latitude != null || longitude != null;
+  if (hasCoords && !parseCoords({ latitude, longitude })) {
+    throw new Error('Invalid latitude/longitude pair');
+  }
   const locationLabel = location || (hasCoords ? `${latitude},${longitude}` : null);
   if (!locationLabel) {
     throw new Error('location (or latitude/longitude) is required to create a fire event');
@@ -93,15 +98,12 @@ async function findNearestAvailableDrone(coords) {
   if (!point) return null;
 
   const drones = await Drone.findAll({ where: { status: 'available' } });
-  const located = drones.filter(
-    (d) => d.location && Number.isFinite(d.location.latitude) && Number.isFinite(d.location.longitude),
-  );
-  if (located.length === 0) return null;
-
   let nearest = null;
   let shortest = Number.MAX_VALUE;
-  for (const drone of located) {
-    const distance = geolib.getDistance(point, drone.location);
+  for (const drone of drones) {
+    const location = parseCoords(drone.location);
+    if (!location) continue;
+    const distance = geolib.getDistance(point, location);
     if (distance < shortest) {
       shortest = distance;
       nearest = drone;

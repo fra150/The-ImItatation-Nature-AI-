@@ -57,6 +57,25 @@ describe('DB + auth integration (SQLite in-memory)', () => {
     expect(badBody.status).toBe(400); // la validazione gira DOPO l'auth
   });
 
+  test('invalid sensor changes preserve the existing area and data', async () => {
+    const { Area, Sensor } = require('../src/models');
+    const area = await Area.create({ name: 'Test', location: {} });
+    const sensor = await Sensor.create({ name: 'Existing', type: 'thermal', location: {}, AreaId: area.id });
+    const update = (patch) => request(app).put(`/sensors/${sensor.id}`)
+      .set('Authorization', `Bearer ${token}`).send(patch);
+    for (const patch of [
+      { areaId: -1 }, { AreaId: 'invalid' }, { areaId: true }, { AreaId: 99999 },
+      { AreaId: null, areaId: area.id }, { name: ' ' }, { location: null },
+    ]) {
+      await update(patch).expect(400);
+    }
+    await sensor.reload();
+    expect(sensor.AreaId).toBe(area.id);
+    expect(sensor.name).toBe('Existing');
+    await update({ areaId: null }).expect(200);
+    expect((await sensor.reload()).AreaId).toBeNull();
+  });
+
   test('authenticated create persists a sensor (real DB + JSON location)', async () => {
     const create = await request(app)
       .post('/sensors')
@@ -76,6 +95,10 @@ describe('DB + auth integration (SQLite in-memory)', () => {
       });
     expect([200, 201]).toContain(create.status);
 
+    for (const invalid of [{ type: 'unknown' }, { status: 'invalid' }, { areaId: -1 }]) {
+      await request(app).post('/sensors').set('Authorization', `Bearer ${token}`)
+        .send({ ...create.body.sensor, ...invalid }).expect(400);
+    }
     const list = await request(app).get('/sensors'); // GET pubblico
     const sensors = list.body.sensors || list.body;
     expect(Array.isArray(sensors)).toBe(true);

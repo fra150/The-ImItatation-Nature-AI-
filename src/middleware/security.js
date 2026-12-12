@@ -8,6 +8,7 @@
 // Origin. Vedi docs/SECURITY.md per i limiti e i rischi residui.
 
 const helmet = require('helmet');
+const { headerName: csrfHeaderName } = require('./csrf');
 
 const DEFAULT_CORS_ORIGINS = [
   'http://localhost:5173',
@@ -15,7 +16,7 @@ const DEFAULT_CORS_ORIGINS = [
 ];
 
 const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
-const CORS_ALLOWED_HEADERS = ['Content-Type', 'Authorization', 'X-Request-Id', 'X-CSRF-Token'];
+const CORS_ALLOWED_HEADERS = ['Content-Type', 'Authorization', 'X-Request-Id'];
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -139,7 +140,7 @@ function buildCorsOptions(env = process.env) {
     },
     credentials: true,
     methods: [...CORS_METHODS],
-    allowedHeaders: [...CORS_ALLOWED_HEADERS],
+    allowedHeaders: [...CORS_ALLOWED_HEADERS, csrfHeaderName(env)],
     maxAge: 600,
     optionsSuccessStatus: 204,
   };

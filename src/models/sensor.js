@@ -1,5 +1,5 @@
 // models/sensor.js
-const { DataTypes, Model } = require('sequelize');
+const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
 
 const Sensor = sequelize.define(

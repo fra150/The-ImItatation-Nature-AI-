@@ -9,7 +9,7 @@ class FireEvent extends Model {
   getDuration() {
     if (!this.endTime) return null; // The fire is still ongoing
     const diffMs = this.endTime - this.startTime;
-    return Math.round(((diffMs % 86400000) % 3600000) / 60000); // Converts the difference to minutes
+    return Math.round(diffMs / 60000); // Converts the difference to minutes
   }
 }
 

@@ -1,11 +1,10 @@
 const Sensor = require('../models/sensor');
 const logger = require('../utils/logger');
-const { body, validationResult } = require('express-validator');
+const { validationResult } = require('express-validator');
 const { trainSupervisedClassifier,} = require('../services/classificationService/supervisedClassification');
 const {trainUnsupervisedClusterer,} = require('../services/classificationService/unsupervisedClassification');
 const { createCompositeImage } = require('../services/classificationService/dataPreparation');
 const { evaluateAccuracy } = require('../services/classificationService/accuracyEvaluation');
-const { exportClassifier } = require('../services/classificationService/classifierExport');
 
 const SENSOR_TYPES = [
   'thermal',
@@ -27,9 +26,31 @@ const SENSOR_STATUSES = ['active', 'inactive', 'error'];
 // AreaId arriva come "AreaId" (model Sequelize) o "areaId" (form): normalizza.
 const parseAreaId = (value) => {
   if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) {
+    return NaN;
+  }
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 2147483647 ? parsed : NaN;
 };
+
+function validateSensorFields(body) {
+  if (body.type !== undefined && !SENSOR_TYPES.includes(body.type)) {
+    return `type must be one of: ${SENSOR_TYPES.join(', ')}`;
+  }
+  if (body.status !== undefined && !SENSOR_STATUSES.includes(body.status)) {
+    return `status must be one of: ${SENSOR_STATUSES.join(', ')}`;
+  }
+  if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) {
+    return 'name must be a non-empty string';
+  }
+  if (body.location !== undefined && body.location === null) return 'location is required';
+  const area = parseAreaId(body.AreaId !== undefined ? body.AreaId : body.areaId);
+  if (Number.isNaN(area)) return 'AreaId must be a positive integer or null';
+  if (body.AreaId !== undefined && body.areaId !== undefined && area !== parseAreaId(body.areaId)) {
+    return 'AreaId and areaId must agree';
+  }
+  return null;
+}
 
 // Function to classify a fire event (These examples can be modified as needed)
 const classifysensorController = async (req, res) => {
@@ -96,6 +117,9 @@ const createSensor = async (req, res) => {
     return res.status(400).json({ errors: errors.array() });
   }
 
+  const error = validateSensorFields(req.body);
+  if (error) return res.status(400).json({ error });
+
   const {
     type,
     name,
@@ -129,6 +153,9 @@ const createSensor = async (req, res) => {
     });
     res.status(201).json({ message: 'Sensor created successfully', sensor });
   } catch (error) {
+    if (error.name === 'SequelizeForeignKeyConstraintError') {
+      return res.status(400).json({ error: 'Area not found' });
+    }
     logger.error('Error creating sensor:', error);
     res.status(500).json({ error: 'Failed to create sensor' });
   }
@@ -153,12 +180,8 @@ const updateSensor = async (req, res) => {
       return res.status(404).json({ error: 'Sensor not found' });
     }
 
-    if (body.type !== undefined && !SENSOR_TYPES.includes(body.type)) {
-      return res.status(400).json({ error: `type must be one of: ${SENSOR_TYPES.join(', ')}` });
-    }
-    if (body.status !== undefined && !SENSOR_STATUSES.includes(body.status)) {
-      return res.status(400).json({ error: `status must be one of: ${SENSOR_STATUSES.join(', ')}` });
-    }
+    const error = validateSensorFields(body);
+    if (error) return res.status(400).json({ error });
 
     // Whitelist: niente aggiornamenti arbitrari dal body.
     const fields = [
@@ -184,6 +207,9 @@ const updateSensor = async (req, res) => {
     await sensor.save();
     res.json({ message: 'Sensor updated successfully', sensor });
   } catch (error) {
+    if (error.name === 'SequelizeForeignKeyConstraintError') {
+      return res.status(400).json({ error: 'Area not found' });
+    }
     logger.error('Error updating sensor:', error);
     res.status(500).json({ error: 'Failed to update sensor' });
   }

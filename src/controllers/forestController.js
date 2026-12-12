@@ -100,7 +100,7 @@ const deleteForestData = async (req, res) => {
     if (!row) return res.status(404).json({ error: 'Forest data not found' });
     await row.destroy();
     res.json({ message: 'Forest data deleted' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete forest data' });
   }
 };

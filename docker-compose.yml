@@ -69,6 +69,17 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me-before-production}
       MQTT_BROKER_URL: mqtt://mosquitto:1883
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      FORCE_HTTPS: "${FORCE_HTTPS:-false}"
+      HTTPS_REDIRECT_INCLUDE_HEALTH: "${HTTPS_REDIRECT_INCLUDE_HEALTH:-false}"
+      # NODE_ENV=production rende Secure il default anche senza override.
+      AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-true}"
+      AUTH_COOKIE_NAME: "${AUTH_COOKIE_NAME:-refresh_token}"
+      AUTH_COOKIE_PATH: "${AUTH_COOKIE_PATH:-/auth}"
+      AUTH_COOKIE_SAMESITE: "${AUTH_COOKIE_SAMESITE:-lax}"
+      AUTH_COOKIE_DOMAIN: "${AUTH_COOKIE_DOMAIN:-}"
+      CSRF_COOKIE_NAME: "${CSRF_COOKIE_NAME:-csrf_token}"
+      CSRF_HEADER_NAME: "${CSRF_HEADER_NAME:-X-CSRF-Token}"
       # Il frontend è migrato al solo cookie HttpOnly: niente refresh nel body.
       AUTH_REFRESH_IN_BODY: ${AUTH_REFRESH_IN_BODY:-false}
       # Log su stdout/stderr (raccolti da Docker), non su file nel container.
@@ -94,6 +105,8 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+        VITE_CSRF_COOKIE_NAME: "${CSRF_COOKIE_NAME:-csrf_token}"
+        VITE_CSRF_HEADER_NAME: "${CSRF_HEADER_NAME:-X-CSRF-Token}"
     restart: unless-stopped
     depends_on:
       backend:

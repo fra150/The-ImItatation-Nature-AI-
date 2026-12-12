@@ -1,6 +1,3 @@
-// Import the Google Earth Engine library
-const ee = require('@google/earthengine');
-
 // NOTA: il blocco demo Earth Engine (copiato dalla guida ufficiale EE, sezione
 // "Supervised Classification") è stato rimosso. Eseguiva codice al require e
 // usava globali del Code Editor di Earth Engine (print, Map, prepSrL8) che in

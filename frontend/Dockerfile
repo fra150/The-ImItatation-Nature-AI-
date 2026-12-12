@@ -14,6 +14,8 @@ COPY src ./src
 # In produzione impostare l'URL pubblico del backend, es.
 #   docker compose --profile ui build --build-arg VITE_API_URL=https://api.example.com
 ARG VITE_API_URL=http://localhost:3001
+ARG VITE_CSRF_COOKIE_NAME=csrf_token
+ARG VITE_CSRF_HEADER_NAME=X-CSRF-Token
 ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 

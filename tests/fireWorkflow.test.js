@@ -4,6 +4,16 @@ const { Area, Drone, FireEvent } = require('../src/models');
 const app = require('../src/app');
 const fireWorkflow = require('../src/services/fireWorkflowService');
 
+test.each(['37 strada, 12 zona', '37,', '0x10,12', '91,12', { lat: 0, lng: -181 }])(
+  'parseCoords rifiuta input ambiguo o fuori intervallo: %p',
+  value => expect(fireWorkflow.parseCoords(value)).toBeNull(),
+);
+
+test('parseCoords ammette estremi e coordinate piccole salvate in notazione scientifica', () => {
+  expect(fireWorkflow.parseCoords(' -90, 180 ')).toEqual({ latitude: -90, longitude: 180 });
+  expect(fireWorkflow.parseCoords('0,1e-7')).toEqual({ latitude: 0, longitude: 1e-7 });
+});
+
 // Pipeline REALE rilevamento -> FireEvent -> dispatch drone più vicino, su
 // SQLite in-memory (NODE_ENV=test). Verifica che gli enum corretti
 // (Drone='available'/'in_use', FireEvent='detected'/'in_progress') e il calcolo
@@ -86,6 +96,13 @@ describe('fire workflow service (detect -> create -> dispatch)', () => {
     await expect(fireWorkflow.createFireEvent({ latitude: 1, longitude: 2 })).rejects.toThrow(
       /areaId/,
     );
+  });
+
+  test('coordinate fuori intervallo vengono rifiutate prima del salvataggio', async () => {
+    await expect(fireWorkflow.createFireEvent({
+      areaId: area.id, latitude: 91, longitude: 12,
+    })).rejects.toThrow(/latitude/);
+    expect(await FireEvent.count()).toBe(0);
   });
 
   test('assignDronesToActiveFires assegna i droni agli incendi aperti con coordinate', async () => {

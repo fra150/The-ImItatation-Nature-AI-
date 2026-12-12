@@ -268,8 +268,48 @@ Per PostgreSQL usare anche `pg_dumpall`/snapshot del volume gestito dal provider
 
 ## 8. Reverse proxy e HTTPS
 
-Il backend deve stare dietro un reverse proxy che termina TLS e inoltra le
-WebSocket di Socket.io. Esempio nginx:
+Per un solo reverse proxy TLS sull'host Docker, configura il file `.env`
+come segue. Nell'esempio la UI usa lo stesso hostname dell'API e una porta
+HTTPS dedicata (8443), da configurare separatamente sul proxy.
+
+```dotenv
+BACKEND_PORT=127.0.0.1:3001
+TRUST_PROXY=1
+FORCE_HTTPS=true
+HTTPS_REDIRECT_INCLUDE_HEALTH=false
+AUTH_COOKIE_SECURE=true
+AUTH_COOKIE_SAMESITE=lax
+AUTH_REFRESH_IN_BODY=false
+CORS_ORIGINS=https://api.example.com:8443
+VITE_API_URL=https://api.example.com
+```
+
+Il binding su loopback limita l'accesso diretto dall'esterno. Il proxy deve
+sovrascrivere `X-Forwarded-Proto` e accettare solo gli host previsti. Adatta
+`TRUST_PROXY` alla topologia effettiva. Express riconosce HTTPS attraverso
+`req.secure` solo se la connessione usa TLS o il proxy è fidato e indica
+HTTPS. Compose lascia disattivati proxy e
+redirect per default. Mantieni `HTTPS_REDIRECT_INCLUDE_HEALTH=false` per le
+probe HTTP interne su `/health`, `/health/live` e `/health/ready`. Attivare
+anche il redirect delle probe senza adattare l'healthcheck rende il backend
+non sano per Compose e impedisce l'avvio del profilo UI.
+
+Compose passa anche `AUTH_COOKIE_NAME=refresh_token`, `AUTH_COOKIE_PATH=/auth`
+e `AUTH_COOKIE_DOMAIN` (vuoto per default, cookie limitati all'host). Quando
+il cookie CSRF è leggibile, la UI lo usa anche dopo la rotazione in un'altra
+scheda. Con host distinti può usare il token in memoria o `GET /auth/csrf`.
+Impostare un dominio comune estende anche il cookie di refresh ai sottodomini.
+
+I nomi predefiniti sono `CSRF_COOKIE_NAME=csrf_token` e
+`CSRF_HEADER_NAME=X-CSRF-Token`. Scegli un cookie distinto da quello di
+refresh e un header dedicato. Compose usa gli stessi valori per il backend
+(inclusa la lista CORS) e la build frontend. Dopo una modifica esegui
+`docker compose --profile ui up -d --build` per riallineare i servizi.
+Fuori da Compose, imposta anche `VITE_CSRF_COOKIE_NAME` e
+`VITE_CSRF_HEADER_NAME` in `frontend/.env.local` con i medesimi nomi prima
+della build o del riavvio di Vite.
+
+Esempio nginx per l'API e le WebSocket di Socket.io:
 
 ```nginx
 server {
@@ -295,7 +335,7 @@ server {
 server {
     listen 80;
     server_name api.example.com;
-    return 301 https://$host$request_uri;
+    return 308 https://api.example.com$request_uri;
 }
 ```
 
@@ -321,8 +361,12 @@ raggiungono Mosquitto sulla porta pubblicata (1883 in dev).
 - [ ] `npm run seed` NON eseguito in produzione.
 - [ ] MQTT con TLS/ACL e `allow_anonymous false`; certificati validi.
 - [ ] Reverse proxy HTTPS, WebSocket inoltrate, CORS ristretto all'origine UI.
+- [ ] HTTP restituisce 308 verso HTTPS e l'URL HTTPS risponde senza loop.
+- [ ] Dal browser della UI, login, refresh e logout funzionano con cookie
+      Secure e header CSRF. Dopo il logout il refresh viene rifiutato.
 - [ ] `/health` raggiungibile e healthcheck del container verde.
 - [ ] Log su stdout/stderr e rotazione configurata sull'host.
 - [ ] Container non-root (`docker compose exec backend id` → uid 1001).
-- [ ] Firewall: esposte solo 80/443 (e 1883/8883 se i device sono remoti).
+- [ ] Firewall: esposte solo le porte del proxy (80/443 e, se usata, 8443)
+      e quella MQTT TLS se richiesta dai device remoti.
 - [ ] Frontend ricostruito con `VITE_API_URL` HTTPS definitivo.

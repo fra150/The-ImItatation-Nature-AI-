@@ -6,8 +6,12 @@
 // usare la sessione finché la tab resta aperta, ma non può leggere/esfiltrare
 // il refresh token (né riusarlo dopo la chiusura della tab).
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const CSRF_COOKIE = import.meta.env.VITE_CSRF_COOKIE_NAME || 'csrf_token';
+const CSRF_HEADER = import.meta.env.VITE_CSRF_HEADER_NAME || 'X-CSRF-Token';
 
 let accessToken = null;
+let sessionVersion = 0;
+let logoutPromise = null;
 let refreshPromise = null;
 let bootRestore = null;
 let csrfBootstrap = null;
@@ -16,6 +20,8 @@ let csrfTokenMemory = null;
 export const getAccessToken = () => accessToken;
 
 export function setAccessToken(value) {
+  // Login e logout cambiano sessione, la rotazione del token no.
+  sessionVersion++;
   accessToken = value || null;
 }
 
@@ -24,10 +30,17 @@ export function setAccessToken(value) {
 // mutazioni autenticate da cookie (refresh, logout). Non è un segreto: senza il
 // cookie HttpOnly di refresh da solo non autentica nulla.
 function readCsrfToken() {
-  if (csrfTokenMemory) return csrfTokenMemory;
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
+  // Un'altra tab può aver ruotato il token. Il cookie condiviso ha priorità.
+  if (typeof document === 'undefined') return csrfTokenMemory;
+  const prefix = CSRF_COOKIE + '=';
+  const entry = document.cookie.split(/;\s*/).find((item) => item.startsWith(prefix));
+  if (!entry) return csrfTokenMemory;
+  try {
+    return decodeURIComponent(entry.slice(prefix.length)) || null;
+  } catch {
+    // Cookie malformato: richiedi un nuovo token tramite /auth/csrf.
+    return null;
+  }
 }
 
 // Se il cookie CSRF manca (browser riavviato, cookie scaduto ma refresh token
@@ -74,7 +87,7 @@ function storeUser(user) {
 // Il refresh è fallito in modo definitivo (401/400): la sessione non è più
 // rinnovabile. Avvisa AuthProvider, che riporta l'utente al login.
 function clearSession() {
-  accessToken = null;
+  setAccessToken(null);
   csrfTokenMemory = null;
   localStorage.removeItem('user');
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:logout'));
@@ -100,12 +113,16 @@ function withRefreshLock(fn) {
 // refresh concorrenti con lo stesso cookie farebbero scattare la reuse
 // detection, revocando tutte le sessioni.
 async function requestRefresh() {
+  if (logoutPromise) return { ok: false };
   if (refreshPromise) return refreshPromise;
+  const version = sessionVersion;
   refreshPromise = withRefreshLock(async () => {
     try {
+      if (version !== sessionVersion) return { ok: false };
       const csrfToken = await ensureCsrfToken();
+      if (version !== sessionVersion) return { ok: false };
       const headers = { 'Content-Type': 'application/json' };
-      if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+      if (csrfToken) headers[CSRF_HEADER] = csrfToken;
       const res = await fetch(BASE + '/auth/refresh', {
         method: 'POST',
         credentials: 'include',
@@ -113,12 +130,18 @@ async function requestRefresh() {
         body: JSON.stringify({}),
       });
       // Rate-limit / errore transitorio: NON cancellare la sessione locale.
-      if (res.status === 429) return { ok: false, transient: true };
+      if (res.status === 429 || res.status === 408 || res.status >= 500) return { ok: false, transient: true };
       if (!res.ok) {
+        if (version !== sessionVersion) return { ok: false };
         clearSession();
         return { ok: false };
       }
       const data = await res.json().catch(() => ({}));
+      if (version !== sessionVersion) {
+        // Il logout dovrà revocare il cookie appena ruotato anche tra host distinti.
+        if (logoutPromise && typeof data?.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
+        return { ok: false };
+      }
       if (!data?.token) {
         clearSession();
         return { ok: false };
@@ -126,20 +149,34 @@ async function requestRefresh() {
       accessToken = data.token;
       if (typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
       storeUser(data.user);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:refresh'));
       return { ok: true, token: data.token, user: data.user || readStoredUser() };
     } catch {
       // Rete assente: conserva lo stato locale e riprova alla prossima 401.
       return { ok: false, transient: true };
-    } finally {
-      refreshPromise = null;
     }
-  });
+  }).catch(() => ({ ok: false, transient: true }))
+    .finally(() => {
+      refreshPromise = null;
+    });
   return refreshPromise;
 }
 
-async function tryRefresh() {
-  const result = await requestRefresh();
-  return result.ok;
+export function logoutSession() {
+  if (logoutPromise) return logoutPromise;
+  // Invalida subito le richieste della vecchia sessione. Prima della revoca
+  // attendi il Set-Cookie di un eventuale refresh già partito.
+  setAccessToken(null);
+  logoutPromise = Promise.resolve(refreshPromise)
+    .then(() => withRefreshLock(() => api('/auth/logout', { method: 'POST', auth: false })))
+    .catch(() => { /* Logout locale anche in assenza di rete. */ })
+    .finally(() => {
+      csrfTokenMemory = null;
+      logoutPromise = null;
+    });
+  localStorage.removeItem('user');
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:logout'));
+  return logoutPromise;
 }
 
 /**
@@ -150,14 +187,20 @@ async function tryRefresh() {
  */
 export function restoreSession() {
   if (bootRestore) return bootRestore;
+  const version = sessionVersion;
   bootRestore = requestRefresh().then((result) => {
-    if (!result.ok) return null;
+    if (!result.ok || version !== sessionVersion) return null;
     return { token: accessToken, user: readStoredUser() };
+  }).finally(() => {
+    bootRestore = null;
   });
   return bootRestore;
 }
 
 export async function api(path, { method = 'GET', body, auth = true, _retried = false } = {}) {
+  if (path === '/auth/login' && logoutPromise) await logoutPromise;
+  const version = sessionVersion;
+  const sentToken = accessToken;
   const headers = { 'Content-Type': 'application/json' };
   if (auth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
   // Mutazioni autenticate da cookie (es. /auth/logout): serve il token CSRF.
@@ -165,7 +208,7 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
   const unsafe = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(method).toUpperCase());
   if (unsafe && !headers.Authorization && path !== '/auth/login' && path !== '/auth/register') {
     const csrfToken = await ensureCsrfToken();
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+    if (csrfToken) headers[CSRF_HEADER] = csrfToken;
   }
   const res = await fetch(BASE + path, {
     method,
@@ -175,9 +218,10 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
   });
 
   // Un solo tentativo di rinnovo, mai su /auth/* stessa (eviterebbe loop).
-  if (res.status === 401 && auth && !_retried && !path.startsWith('/auth/')) {
-    const refreshed = await tryRefresh();
-    if (refreshed) return api(path, { method, body, auth, _retried: true });
+  if (res.status === 401 && auth && sentToken && version === sessionVersion && !_retried && !path.startsWith('/auth/')) {
+    // Una risposta lenta può arrivare dopo il rinnovo effettuato da un'altra richiesta.
+    const refreshed = sentToken !== accessToken || (await requestRefresh()).ok;
+    if (refreshed && version === sessionVersion) return api(path, { method, body, auth, _retried: true });
   }
 
   const data = await res.json().catch(() => ({}));
@@ -186,7 +230,7 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
     const msg = data.message || first?.msg || data.detail || data.error || `HTTP ${res.status}`;
     throw new Error(msg);
   }
-  if (data && typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
+  if (version === sessionVersion && data && typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
   return data;
 }
 

@@ -269,3 +269,45 @@ describe('scripts/backup.js — SQLite', () => {
     expect(files).toHaveLength(1);
   });
 });
+
+test('retention isolata per formato e protezione del nuovo backup anche con orologio avanti', async () => {
+  const outDir = makeTempDir();
+  const dbPath = await createSourceDb(outDir);
+  const names = ['backup-postgres-20200101-000000-000.dump', 'backup-sqlite-20200101-000000-000.dump'];
+  for (const name of names) fs.writeFileSync(path.join(outDir, name), 'keep');
+  const opts = { dialect: 'sqlite', dbPath, outDir, now: new Date(Date.now() + 10 * DAY_MS) };
+  expect((await runBackup({ ...opts, dryRun: true })).wouldRemove).toEqual([]);
+  const result = await runBackup(opts);
+  expect(result.removed).toEqual([]);
+  expect(fs.existsSync(result.file)).toBe(true);
+  for (const name of names) expect(fs.readFileSync(path.join(outDir, name), 'utf8')).toBe('keep');
+});
+
+test('due backup con timestamp identico pubblicano un solo file integro', async () => {
+  const dir = makeTempDir();
+  const opts = { dialect: 'sqlite', dbPath: await createSourceDb(dir), outDir: path.join(dir, 'out'), now: new Date() };
+  const results = await Promise.allSettled([runBackup(opts), runBackup(opts)]);
+  const success = results.filter(r => r.status === 'fulfilled');
+  expect(success).toHaveLength(1);
+  expect(fs.readdirSync(opts.outDir)).toEqual([path.basename(success[0].value.file)]);
+  const { db } = await readRestoredDb(success[0].value.file, dir);
+  try {
+    expect(await sqliteAll(db, 'PRAGMA integrity_check')).toEqual([{ integrity_check: 'ok' }]);
+  } finally {
+    await closeSqlite(db);
+  }
+});
+
+test('senza configurazione usa SQLite e gestisce gli indirizzi IPv6 PostgreSQL', () => {
+  const { resolveDialect, resolvePostgresTarget } = require('../scripts/backup');
+  const original = process.env;
+  try {
+    process.env = {};
+    expect(resolveDialect()).toBe('sqlite');
+    const opts = { databaseUrl: 'postgres://[::1]:5432/example' };
+    expect(resolveDialect(opts)).toBe('postgres');
+    expect(resolvePostgresTarget(opts).host).toBe('::1');
+  } finally {
+    process.env = original;
+  }
+});

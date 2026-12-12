@@ -80,6 +80,8 @@ export default function IncidentsPage() {
       setCount(Number.isFinite(Number(data?.count)) ? Number(data.count) : list.length);
     } catch (e) {
       if (requestRef.current !== requestId) return;
+      setItems([]);
+      setCount(0);
       setError(errorMessage(e));
     } finally {
       if (requestRef.current === requestId) setLoading(false);
@@ -123,9 +125,11 @@ export default function IncidentsPage() {
     load();
   }
 
-  const subtitle = loading && items.length === 0
-    ? 'Caricamento incidenti…'
-    : `${search.trim() ? `${filtered.length} di ${items.length}` : count} incidenti`;
+  const subtitle = error
+    ? 'Conteggio non disponibile'
+    : loading && items.length === 0
+      ? 'Caricamento incidenti…'
+      : `${search.trim() ? `${filtered.length} di ${items.length}` : count} incidenti`;
 
   return (
     <div className="ops-page">

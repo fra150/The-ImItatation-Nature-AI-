@@ -5,8 +5,8 @@ Il workflow `.github/workflows/ci.yml` esegue tre job indipendenti su push verso
 
 | Job | Cosa verifica |
 | --- | --- |
-| `backend` | `npm ci` + suite Jest/Supertest (SQLite in-memory). |
-| `frontend` | `npm ci` in `frontend/` + build Vite di produzione. |
+| `backend` | `npm ci` + `npm run lint` su JavaScript e JSX dell’intero progetto + suite Jest/Supertest (SQLite in-memory). |
+| `frontend` | `npm ci` in `frontend/` + `node --test tests/*.mjs` + build Vite di produzione. |
 | `e2e` | Playwright su Chromium contro frontend e backend reali. |
 
 ## Job `e2e`

@@ -2,11 +2,10 @@ const sharp = require('sharp');
 const fs = require('fs');
 const path = require('path');
 const logger = require('../utils/logger');
-const { body, validationResult } = require('express-validator');
-const aiAnalysisService = require('../services/aiAnalysisService');
+const { body } = require('express-validator');
 
 // Middleware for centralized error handling
-const errorHandler = (err, req, res, next) => {
+const errorHandler = (err, req, res, _next) => {
   logger.error('Error:', err);
   res.status(500).json({ error: 'Internal server error' });
 };

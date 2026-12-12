@@ -171,7 +171,7 @@ function auditDetail(detail) {
     if (typeof detail.detail === 'string') return detail.detail;
     try {
       return JSON.stringify(detail);
-    } catch (error) {
+    } catch {
       return null;
     }
   }

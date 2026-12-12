@@ -157,10 +157,20 @@ async function runMigrations({
     if (!quiet) logger.log(...args);
   };
 
+  if (to !== null && (typeof to !== 'string' || !to.trim())) {
+    throw new UsageError('--to richiede un nome di migrazione');
+  }
+  if (direction === 'status' && to) {
+    throw new UsageError('--to non è supportato con status');
+  }
   const migrations = loadMigrations(migrationsDir);
-  await ensureMetaTable(sequelize);
+  const target = resolveMigration(migrations, to);
 
-  let applied = await getApplied(sequelize);
+  // Un controllo di stato o un rollback su DB vuoto non richiede DDL.
+  if (direction === 'up') await ensureMetaTable(sequelize);
+  const hasMeta = direction === 'up' || await sequelize.getQueryInterface().tableExists(META_TABLE);
+  const applied = hasMeta ? await getApplied(sequelize) : [];
+  assertConsistent(applied, migrations);
   const result = {
     direction,
     applied: [],
@@ -170,7 +180,7 @@ async function runMigrations({
   };
 
   if (direction === 'status') {
-    assertConsistent(applied, migrations);
+    result.applied = applied;
     const appliedSet = new Set(applied);
     result.pending = migrations
       .filter((migration) => !appliedSet.has(migration.name))
@@ -184,10 +194,7 @@ async function runMigrations({
     return result;
   }
 
-  assertConsistent(applied, migrations);
-
   if (direction === 'up') {
-    const target = resolveMigration(migrations, to);
     const targetIndex = target ? migrations.indexOf(target) : migrations.length - 1;
     const appliedSet = new Set(applied);
 
@@ -212,8 +219,10 @@ async function runMigrations({
 
   // direction === 'down'
   let targets;
-  if (to) {
-    const target = resolveMigration(migrations, to);
+  if (target) {
+    if (!applied.includes(target.name)) {
+      throw new UsageError(`Impossibile annullare fino a una migrazione non applicata: ${target.name}`);
+    }
     const targetIndex = migrations.indexOf(target);
     const appliedSet = new Set(applied);
     targets = migrations

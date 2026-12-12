@@ -95,3 +95,18 @@ test.describe('Autenticazione e gating ruoli', () => {
     expect(status).toBe(403);
   });
 });
+
+test('un refresh con 503 conserva la sessione e consente un nuovo tentativo', async ({ page }) => {
+  await blockExternalRequests(page);
+  await login(page, CREDENTIALS.admin);
+  await page.route('**/auth/refresh', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const result = await page.evaluate(async () => {
+    const client = await import('/src/api.js');
+    const before = client.getAccessToken();
+    const first = await client.restoreSession();
+    const retained = Boolean(before) && before === client.getAccessToken() && !!localStorage.getItem('user');
+    const second = await client.restoreSession();
+    return { first, retained, recovered: Boolean(second?.token) };
+  });
+  expect(result).toEqual({ first: null, retained: true, recovered: true });
+});

@@ -54,7 +54,7 @@ export default function Dashboard() {
     const onConnect = () => setLive(true);
     const onDisconnect = () => setLive(false);
     const onDrone = (d) => setDrones((prev) => upsert(prev, d));
-    const onFireNew = (f) => setFires((prev) => upsert(prev, f));
+    const onFire = (f) => setFires((prev) => upsert(prev, f));
     const onDispatch = ({ fireEvent, assignedDrone }) => {
       if (fireEvent) setFires((prev) => upsert(prev, fireEvent));
       if (assignedDrone) setDrones((prev) => upsert(prev, assignedDrone));
@@ -63,14 +63,16 @@ export default function Dashboard() {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('drone:update', onDrone);
-    socket.on('fire:new', onFireNew);
+    socket.on('fire:new', onFire);
+    socket.on('fire:resolved', onFire);
     socket.on('fire:dispatch', onDispatch);
 
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('drone:update', onDrone);
-      socket.off('fire:new', onFireNew);
+      socket.off('fire:new', onFire);
+    socket.off('fire:resolved', onFire);
       socket.off('fire:dispatch', onDispatch);
       socket.disconnect();
     };
@@ -81,7 +83,10 @@ export default function Dashboard() {
   // Stima propagazione (euristica vento, gratuita/locale — vedi disclaimer nel
   // popup della mappa) per ogni incendio attivo, da mostrare come overlay.
   useEffect(() => {
-    if (activeFires.length === 0) return;
+    if (activeFires.length === 0) {
+      setSpreadByFireId({});
+      return;
+    }
     let cancelled = false;
     Promise.all(
       activeFires.map((f) =>
@@ -91,13 +96,7 @@ export default function Dashboard() {
       ),
     ).then((pairs) => {
       if (cancelled) return;
-      setSpreadByFireId((prev) => {
-        const next = { ...prev };
-        pairs.forEach(([id, d]) => {
-          if (d) next[id] = d;
-        });
-        return next;
-      });
+      setSpreadByFireId(Object.fromEntries(pairs));
     });
     return () => {
       cancelled = true;

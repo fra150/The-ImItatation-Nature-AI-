@@ -42,33 +42,11 @@ const getWeatherData = async (req, res) => {
   }
 };
 
-// Controller to visualize data on the map
-const visualizeWeatherData = (req, res) => {
-  try {
-    const { startDate, endDate } = req.query;
-    const data = weatherService.getERA5Data(startDate, endDate);
-    weatherService.visualizeDataOnMap(data);
-    res.status(200).send('Data visualized on map successfully');
-  } catch (error) {
-    res.status(500).json({ message: 'Error visualizing data on map', error });
-  }
-};
-
-// Function to get weather data and apply GOES RGB visualization.
-const getWeatherDataGoes = async (req, res) => {
-  try {
-    // Get weather data from weatherService
-    const weatherData = await weatherService.getWeatherData();
-    res.json(weatherData);
-
-    // Apply scale and offset for GOES RGB visualization
-    const image = applyScaleAndOffset(assetId);
-    Map.setCenter(); // you might want to add numbers like -75, 37, 5;
-    Map.addLayer(image, goesRgbViz);
-  } catch (error) {
-    res.status(500).send(error.message);
-  }
-};
+// Handler legacy non montati. La visualizzazione ERA5 usa la thumbnail
+// esistente. Per GOES manca una sorgente di immagini configurata.
+const visualizeWeatherData = (req, res) => getEra5Thumbnail(req, res);
+const getWeatherDataGoes = async (_req, res) =>
+  res.status(501).json({ error: 'GOES RGB visualization is not implemented' });
 
 // Controller function to get wind speed data
 const getWindSpeedData = async (req, res) => {
@@ -76,7 +54,8 @@ const getWindSpeedData = async (req, res) => {
     const data = await weatherService.getWindSpeedData();
     res.json(data);
   } catch (error) {
-    res.status(500).json({ error: 'Error retrieving wind speed data' });
+    const code = /not configured/i.test(error.message) ? 503 : 500;
+    res.status(code).json({ error: 'Error retrieving wind speed data' });
   }
 };
 
@@ -84,7 +63,7 @@ const getWindSpeedData = async (req, res) => {
 // CRUD su WeatherData (DB-backed, NON richiede Earth Engine). Questa è la
 // superficie "core" di /api/weather: salva e legge osservazioni meteo nel DB.
 // Gli endpoint Earth Engine (ERA5/GOES/classify/cluster) restano differiti
-// perché dipendono da una sessione EE e da globali del Code Editor (Map.*).
+// in attesa di integrazione. Le thumbnail sono gestite separatamente.
 // ---------------------------------------------------------------------------
 const createWeatherData = async (req, res) => {
   try {
@@ -134,7 +113,7 @@ const deleteWeatherData = async (req, res) => {
     if (!row) return res.status(404).json({ error: 'Weather data not found' });
     await row.destroy();
     res.json({ message: 'Weather data deleted' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete weather data' });
   }
 };
@@ -192,13 +171,3 @@ module.exports = {
   classifyweatherService,
   clusterweatherService,
 };
-
-/* In this code, I have created a controller to handle requests related to weather data. The controller is responsible for interacting with the weather service to obtain the requested data and return it to the client.
-Firstly,I also inserted two classification  supervised and unsupervised examples both linked to service classificationService,they are just two incomplete examples.
-I imported the necessary weather service to obtain the weather data. This service was created in a separate module and contains the logic to communicate with the ERA5 API to obtain the meteorological data.
-I created four controller functions:
-getWeatherData: This function is responsible for obtaining weather data based on the start and end dates provided in the request. It uses the weather service to obtain the data and returns it to the client in JSON format.
-visualizeWeatherData: This function is responsible for visualizing weather data on a map. It uses the weather service to obtain the data and then visualizes it on the map using the visualizeDataOnMap function of the weather service.
-getWeatherDataGoes: This function is responsible for obtaining meteorological data and applying the GOES RGB visualization. It uses the weather service to obtain the meteorological data and returns it to the client in JSON format. Then, it applies the scale and offset for the GOES RGB visualization using the applyScaleAndOffset function and adds the visualization to the map.
-getWindSpeedData: This function is responsible for obtaining wind speed data. It uses the weather service to obtain the data and returns it to the client in JSON format.
-Finally, I exported the controller functions so that they can be used in other modules of the application. */

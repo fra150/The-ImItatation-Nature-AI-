@@ -34,11 +34,6 @@ function isHealthPath(path) {
   return path === '/health' || path.startsWith('/health/');
 }
 
-function firstHeaderValue(value) {
-  if (typeof value !== 'string') return '';
-  return value.split(',')[0].trim().toLowerCase();
-}
-
 /**
  * Redirect 308 http→https quando FORCE_HTTPS=true.
  * Considera sicura la richiesta se `req.secure` è true (TLS diretto oppure
@@ -48,11 +43,6 @@ function buildHttpsRedirect(env = process.env) {
   return function httpsRedirect(req, res, next) {
     if (!httpsForced(env)) return next();
     if (req.secure) return next();
-
-    // Rete di sicurezza per proxy che inoltrano l'header ma non sono elencati
-    // in TRUST_PROXY: accettiamo esplicitamente solo "https", mai "http".
-    const forwardedProto = firstHeaderValue(req.headers['x-forwarded-proto']);
-    if (forwardedProto === 'https') return next();
 
     if (skipHealthProbes(env) && isHealthPath(req.path)) return next();
 

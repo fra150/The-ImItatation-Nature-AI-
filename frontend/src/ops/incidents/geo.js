@@ -4,7 +4,7 @@
 // GeoJSON. Qui accettiamo tutte le forme e scartiamo i valori fuori range.
 
 function toFiniteNumber(value) {
-  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }

@@ -44,6 +44,19 @@ describe('HTTPS redirect', () => {
     expect(res.headers.location).toBe('https://app.example.test/mutate');
   });
 
+  test.each(['https', 'https, http'])(
+    'senza proxy fidato X-Forwarded-Proto=%s non evita il redirect',
+    async (proto) => {
+      const res = await request(createApp(FORCED))
+        .get('/ping')
+        .set('Host', 'app.example.test')
+        .set('X-Forwarded-Proto', proto);
+
+      expect(res.status).toBe(308);
+      expect(res.headers.location).toBe('https://app.example.test/ping');
+    }
+  );
+
   test('X-Forwarded-Proto=https con trust proxy lascia passare', async () => {
     const res = await request(createApp(FORCED, { trustProxy: 1 }))
       .get('/ping')

@@ -1,7 +1,6 @@
 const FireIncident = require('../models/fireEvents');
 const FireEvent = FireIncident; // stesso model: il file usa entrambi i nomi
 const logger = require('../utils/logger');
-const Drone = require('../models/drone');
 const { analyzeData } = require('../services/geminiService');
 const fireWorkflow = require('../services/fireWorkflowService');
 const fireSpreadService = require('../services/fireSpreadService');
@@ -14,7 +13,6 @@ const { trainSupervisedClassifier,} = require('../services/classificationService
 const {trainUnsupervisedClusterer,} = require('../services/classificationService/unsupervisedClassification');
 const { createCompositeImage } = require('../services/classificationService/dataPreparation');
 const { evaluateAccuracy } = require('../services/classificationService/accuracyEvaluation');
-const { exportClassifier } = require('../services/classificationService/classifierExport');
 
 
 // Function to classify a fire event (These examples can be modified as needed)
@@ -46,7 +44,7 @@ const analyzeFireEventData = async (req, res) => {
     const data = req.body;
     const analysisResult = await analyzeData(data);
     res.status(200).json({ analysis: analysisResult });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Error during data analysis' });
   }
 };

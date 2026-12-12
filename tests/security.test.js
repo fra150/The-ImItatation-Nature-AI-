@@ -98,6 +98,21 @@ describe('securityHeaders', () => {
 });
 
 describe('CORS allowlist', () => {
+  test.each([undefined, 'X-Pilot-CSRF'])('preflight permits the configured CSRF header (%s)', async (name) => {
+    const header = name || 'X-CSRF-Token';
+    const configuredApp = createTestApp({ ...TEST_CORS_ENV, CSRF_HEADER_NAME: name });
+    const res = await request(configuredApp)
+      .options('/actions')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', header);
+
+    expect(res.status).toBe(204);
+    const allowed = res.headers['access-control-allow-headers'].toLowerCase().split(/,\s*/);
+    expect(allowed).toContain(header.toLowerCase());
+    if (name) expect(allowed).not.toContain('x-csrf-token');
+  });
+
   test('reflects an allowed Origin and allows credentials', async () => {
     const res = await request(app).get('/ping').set('Origin', ALLOWED_ORIGIN);
 

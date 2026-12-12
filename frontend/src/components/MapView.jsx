@@ -80,7 +80,7 @@ export default function MapView({ areas = [], sensors = [], drones = [], fires =
       // Overlay propagazione stimata (euristica vento — vedi disclaimer nel
       // popup): freccia tratteggiata dal fuoco verso la rotta stimata.
       const spread = spreadByFireId[f.id];
-      if (p && spread && spread.available) {
+      if (p && f.status !== 'extinguished' && spread?.available) {
         const tip = destinationPoint(p[0], p[1], spread.bearingDeg, spread.projectedDistanceMeters);
         L.polyline([p, tip], { color: '#f97316', weight: 3, dashArray: '6,6', opacity: 0.85 })
           .bindPopup(

@@ -28,6 +28,10 @@ node scripts/migrate.js --help
 
 Exit code: `0` successo, `1` errore di esecuzione/migrazione, `2` uso errato.
 
+Il comando `status` legge lo schema senza creare `SequelizeMeta`. Se la tabella manca,
+tutte le migrazioni risultano in attesa. Anche `down` senza destinazione lascia
+intatto un database vuoto. Con `down --to` la destinazione deve essere già applicata.
+
 ## Convenzioni
 
 - **Nome file**: `YYYYMMDDHHmmss-descrizione-breve.js` (timestamp UTC). L'ordine

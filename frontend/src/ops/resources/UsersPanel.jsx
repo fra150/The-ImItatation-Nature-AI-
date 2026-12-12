@@ -6,7 +6,7 @@ import Field from './Field';
 import ResourceModal, { ConfirmDialog, Notice } from './ResourceModal';
 import { EmptyState, ErrorState, LoadingState } from './ResourceState';
 import { USER_ROLES, USER_ROLE_OPTIONS } from './constants';
-import { isBlank, listFrom } from './resourceUtils';
+import { listFrom } from './resourceUtils';
 
 const USERS_PATH = '/api/users';
 

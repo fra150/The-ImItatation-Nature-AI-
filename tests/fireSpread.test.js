@@ -55,4 +55,14 @@ describe('GET /api/fire-events/:id/spread', () => {
     expect(typeof res.body.bearingDeg).toBe('number');
     expect(typeof res.body.projectedDistanceMeters).toBe('number');
   });
+
+  test('a parità di data usa la lettura inserita per ultima senza inventare la componente mancante', async () => {
+    const date = new Date('2100-01-01T00:00:00Z');
+    await WeatherData.create({ areaId: area.id, date, u_component_of_wind_10m: 8, v_component_of_wind_10m: 0 });
+    await WeatherData.create({ areaId: area.id, date, u_component_of_wind_10m: 8 });
+    const res = await request(app).get('/api/fire-events/' + fire.id + '/spread');
+    expect(res.status).toBe(200);
+    expect(res.body.available).toBe(false);
+    expect(res.body).not.toHaveProperty('bearingDeg');
+  });
 });

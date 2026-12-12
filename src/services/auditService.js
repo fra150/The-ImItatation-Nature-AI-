@@ -52,7 +52,7 @@ function extractContext(req) {
         toNullableString(req.connection && req.connection.remoteAddress),
       userAgent: firstHeaderValue(headers['user-agent']),
     };
-  } catch (error) {
+  } catch {
     // req con getter/proxy che lanciano: l'audit resta best-effort.
     return { actorId: null, actorUsername: null, actorRole: null, ip: null, userAgent: null };
   }

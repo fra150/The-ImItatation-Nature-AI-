@@ -1,4 +1,3 @@
-const { sequelize } = require('../config/database');
 const Area = require('./area');
 const Sensor = require('./sensor');
 const Drone = require('./drone');

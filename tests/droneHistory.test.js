@@ -13,6 +13,11 @@ describe('GET /drones/:id/history', () => {
     await sequelize.close();
   });
 
+  test.each(['-1', '0', '1.5', 'abc', '1&limit=2'])('limit non valido %s -> 400', async (value) => {
+    const res = await request(app).get(`/drones/1/history?limit=${value}`);
+    expect(res.status).toBe(400);
+  });
+
   test('drone inesistente -> 404', async () => {
     const res = await request(app).get('/drones/999999/history');
     expect(res.status).toBe(404);

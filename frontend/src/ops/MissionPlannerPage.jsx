@@ -10,6 +10,7 @@ import {
   asArray,
   droneLabel,
   fireLabel,
+  loadActiveFires,
   formatDistance,
   pathLengthMeters,
 } from './missions/missionUtils';
@@ -29,29 +30,6 @@ function extractMission(response) {
   if (response.data?.id != null) return response.data;
   if (response.id != null) return response;
   return null;
-}
-
-// Preferisce /api/incidents (contratto console); se non è ancora disponibile
-// o non restituisce incidenti attivi (es. backend che non supporta il filtro
-// ripetuto), ripiega sulla lista storica /api/fire-events escludendo gli estinti.
-async function loadActiveFires() {
-  let primaryError = null;
-  let primaryItems = null;
-  try {
-    const data = await api('/api/incidents?status=detected&status=in_progress&limit=100');
-    primaryItems = asArray(data);
-    if (primaryItems.length > 0) return primaryItems;
-  } catch (error) {
-    primaryError = error;
-  }
-
-  try {
-    const data = await api('/api/fire-events');
-    return asArray(data).filter((fire) => fire.status !== 'extinguished');
-  } catch {
-    if (primaryError) throw new Error(errorMessage(primaryError));
-    return primaryItems || [];
-  }
 }
 
 export default function MissionPlannerPage() {
@@ -95,7 +73,7 @@ export default function MissionPlannerPage() {
     (async () => {
       const [dronesResult, firesResult, areasResult] = await Promise.allSettled([
         api('/drones'),
-        loadActiveFires(),
+        loadActiveFires(api),
         api('/api/areas/areas'),
       ]);
       if (cancelled) return;

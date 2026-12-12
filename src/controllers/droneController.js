@@ -407,7 +407,11 @@ const getRealtimeData = async (req, res, next) => {
 // gratuita: GET pubblico come le altre letture del progetto.
 const getDroneHistory = async (req, res, next) => {
   const { id } = req.params;
-  const limit = Math.min(Number(req.query.limit) || 100, 500);
+  const { limit: rawLimit = '100' } = req.query;
+  if (typeof rawLimit !== 'string' || !/^\d+$/.test(rawLimit) || Number(rawLimit) < 1) {
+    return res.status(400).json({ error: 'limit must be a positive integer' });
+  }
+  const limit = Math.min(Number(rawLimit), 500);
   try {
     const drone = await Drone.findByPk(id);
     if (!drone) {

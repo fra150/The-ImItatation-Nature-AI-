@@ -1,0 +1,100 @@
+// Eseguire con node --test frontend/tests/auth-session.mjs (Node 22+).
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { transformWithEsbuild } from 'vite';
+
+const source = await readFile(new URL('../src/api.js', import.meta.url), 'utf8');
+const { code } = await transformWithEsbuild(source, 'api.js', {
+  define: { 'import.meta.env': JSON.stringify({
+    VITE_CSRF_COOKIE_NAME: 'pilot.token',
+    VITE_CSRF_HEADER_NAME: 'X-Pilot-CSRF',
+  }) },
+});
+
+async function setup(t, fetch) {
+  const storage = new Map();
+  const mocks = {
+    fetch,
+    document: { cookie: 'pilot.token=initial' },
+    window: new EventTarget(),
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
+  };
+  for (const [key, value] of Object.entries(mocks)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  const client = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64') + '#' + encodeURIComponent(t.name));
+  client.setAccessToken('old');
+  return client;
+}
+
+test('logout immediato, revoca dopo la rotazione e nessuna sessione ripristinata', async t => {
+  const started = Promise.withResolvers();
+  const refresh = Promise.withResolvers();
+  const requests = [];
+  const client = await setup(t, (url, { headers }) => {
+    requests.push([new URL(url).pathname, headers['X-Pilot-CSRF']]);
+    if (url.endsWith('/auth/refresh')) {
+      started.resolve();
+      return refresh.promise;
+    }
+    return Response.json({});
+  });
+  localStorage.setItem('user', '{"username":"old"}');
+  const restore = client.restoreSession();
+  await started.promise;
+  const logout = client.logoutSession();
+  assert.equal(client.logoutSession(), logout);
+  assert.equal(client.getAccessToken(), null);
+  assert.equal(client.readUser(), null);
+  assert.equal(requests.length, 1);
+  globalThis.document.cookie = 'pilot-token=wrong; pilot.token=rotated';
+  refresh.resolve(Response.json({ token: 'stale', user: { username: 'old' } }));
+  assert.equal(await restore, null);
+  await logout;
+  assert.equal(client.getAccessToken(), null);
+  assert.equal(client.readUser(), null);
+  assert.deepEqual(requests, [['/auth/refresh', 'initial'], ['/auth/logout', 'rotated']]);
+});
+
+test('un 401 tardivo non ripete la mutazione sotto un altro account', async t => {
+  const response = Promise.withResolvers();
+  let count = 0;
+  const client = await setup(t, () => {
+    count++;
+    return response.promise;
+  });
+  const pending = client.api('/api/example', { method: 'POST' });
+  client.setAccessToken('other');
+  response.resolve(Response.json({}, { status: 401 }));
+  await assert.rejects(pending, /401/);
+  assert.equal(count, 1);
+  assert.equal(client.getAccessToken(), 'other');
+});
+
+test('il login successivo attende il logout anche quando la revoca fallisce', async t => {
+  const revoke = Promise.withResolvers();
+  const requests = [];
+  const client = await setup(t, url => {
+    requests.push(new URL(url).pathname);
+    if (url.endsWith('/logout')) return revoke.promise;
+    return Response.json({ token: 'new' });
+  });
+  const logout = client.logoutSession();
+  const login = client.api('/auth/login', { method: 'POST', auth: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['/auth/logout']);
+  revoke.reject(new Error('offline'));
+  await logout;
+  assert.equal((await login).token, 'new');
+  assert.deepEqual(requests, ['/auth/logout', '/auth/login']);
+});

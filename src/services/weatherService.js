@@ -2,7 +2,6 @@
 (temperature, humidity, wind speed, etc.). It should be noted that this part of the code is only predictive*/
 
 const ee = require('@google/earthengine'); // Library for interfacing with Google Earth Engine
-const moment = require('moment'); // Library for manipulating dates //aggiungere moment
 const { initEarthEngine } = require('./earthEngine');
 
 // Inizializza Earth Engine via service account (vedi services/earthEngine.js).
@@ -13,6 +12,7 @@ async function initializeEarthEngine() {
 
 // Function to get climate data from ERA5 - note that the data is all an example and should be modified based on ne
 async function getERA5Data(startDate, endDate) {
+  await initializeEarthEngine();
   let era5_2mt = ee
     .ImageCollection('ECMWF/ERA5/DAILY') // where I got the spatial images that connect to @google/earthengine
     .select('mean_2m_air_temperature')
@@ -54,7 +54,7 @@ async function getERA5Data(startDate, endDate) {
   };
 }
 
-// Function to display data on a map
+// Il client riceve la configurazione dei layer. Node non dispone della mappa del Code Editor.
 const visualizeDataOnMap = (data) => {
   // Color palette for total precipitation
   const visTp = {
@@ -96,40 +96,15 @@ const visualizeDataOnMap = (data) => {
     palette: ['01ffff', '058bff', '0600ff', 'df00ff', 'ff00ff', 'ff8c00', 'ff8c00'],
   };
 
-  // Add layers to the map
-  Map.addLayer(
-    data.precipitation.filter(ee.Filter.date('')), // Enter data relating to a specific day.
-    visTp,
-    'Daily total precipitation sums',
-  );
-  Map.addLayer(
-    data.dewpoint.filter(ee.Filter.date('')), // Enter data relating to a specific day.
-    vis2mt,
-    'Daily mean 2m dewpoint temperature',
-  );
-  Map.addLayer(
-    data.temperature.filter(ee.Filter.date('')), // Enter data relating to a specific day.
-    vis2mt,
-    'Daily mean 2m air temperature',
-  );
-  Map.addLayer(
-    data.wind.filter(ee.Filter.date('')), // Enter data relating to a specific day.
-    visPressure,
-    'Daily mean 10m u-component of wind',
-  );
-  Map.addLayer(
-    data.surfacePressure.filter(ee.Filter.date('')), // enter data relating to a specific day
-    visPressure,
-    'Daily mean surface pressure',
-  );
-
-  Map.setCenter(21.2, 22.2, 2); // Center the map on a specific location
+  return [
+    { collection: data.precipitation, vis: visTp, name: 'Daily total precipitation sums' },
+    { collection: data.dewpoint, vis: vis2mt, name: 'Daily mean 2m dewpoint temperature' },
+    { collection: data.temperature, vis: vis2mt, name: 'Daily mean 2m air temperature' },
+    { collection: data.wind, vis: { min: -20, max: 20 }, name: 'Daily mean 10m u-component of wind' },
+    { collection: data.surfacePressure, vis: visPressure, name: 'Daily mean surface pressure' },
+  ];
 };
 
-// Band aliases.
-const BLUE = 'CMI_C01';
-const RED = 'CMI_C02';
-const VEGGIE = 'CMI_C03';
 const GREEN = 'GREEN';
 
 // 16 pairs of CMI and DQF followed by synthetic green Bah 2018.
@@ -140,18 +115,6 @@ const BLUE_BAND_INDEX = (1 - 1) * 2;
 const RED_BAND_INDEX = (2 - 1) * 2;
 const VEGGIE_BAND_INDEX = (3 - 1) * 2;
 const GREEN_BAND_INDEX = NUM_BANDS - 1;
-
-// Display range for GOES RGB.
-const GOES_MIN = 0.0;
-const GOES_MAX = 0.7; // Alternatively 1.0 or 1.3.
-const GAMMA = 1.3;
-
-const goesRgbViz = {
-  bands: [RED, GREEN, BLUE],
-  min: GOES_MIN,
-  max: GOES_MAX,
-  gamma: GAMMA,
-};
 
 // Function to apply scale and offset to the image.
 const applyScaleAndOffset = function (image) {
@@ -177,34 +140,12 @@ const applyScaleAndOffset = function (image) {
   return ee.Image(ee.Image(bands).copyProperties(image, image.propertyNames()));
 };
 
-// NOTA: qui c'era uno snippet demo che, al require, eseguiva
-// applyScaleAndOffset(assetId) e i globali Map.* del Code Editor EE
-// (inesistenti in Node), facendo crashare l'app all'avvio. Rimosso:
-// applyScaleAndOffset resta esportata e va invocata a runtime con una
-// sessione Earth Engine inizializzata.
-
-// Function to retrieve and display wind speed dataset data
+// Restituisce la collezione RTMA, senza dipendenze dal Code Editor.
 const getWindSpeedData = async () => {
-  // Define the dataset
-  const dataset = ee
+  await initializeEarthEngine();
+  return ee
     .ImageCollection('NOAA/NWS/RTMA')
     .filter(ee.Filter.date('2024-03-01', '2024-03-02'));
-
-  // Select the wind speed band
-  const windSpeed = dataset.select('WIND');
-
-  // Define the visualization properties
-  const windSpeedVis = {
-    min: 0.0,
-    max: 12.0,
-    palette: ['001137', '01abab', 'e7eb05', '620500'],
-  };
-  // Center the map on the specified location and add the wind speed layer
-  Map.setCenter(-95.62, 39.91, 4);
-  Map.addLayer(windSpeed, windSpeedVis, 'Wind Speed');
-
-  // Return the dataset
-  return dataset;
 };
 
 // Thumbnail REALE della temperatura media a 2m da ERA5 (Earth Engine).
@@ -280,10 +221,10 @@ module.exports = {
 
 /* the data used for these modules are the following I have to cite them for copyright reasons
 here is a list = ERA5 Daily Aggregates - Latest Climate Reanalysis Produced by ECMWF / Copernicus Climate Change Service, for the following point
-provides aggregate values ​​for each day for seven ERA5 climate reanalysis parameters: 2 m air temperature, 2 m dew point temperature,
+provides aggregate values for each day for seven ERA5 climate reanalysis parameters: 2 m air temperature, 2 m dew point temperature,
 total precipitation, mean sea level pressure, surface pressure, 10 m wind u-component and 10 m wind v-component. In addition,
 the daily minimum and maximum 2 m air temperature were calculated based on the hourly 2 m air temperature data.
-The daily total precipitation values ​​are given as daily sums. All other parameters are given as daily means.
+The daily total precipitation values are given as daily sums. All other parameters are given as daily means.
 Credits to be given for their copyright = Copernicus Climate Change Service (C3S) (2017): ERA5: Fifth generation ECMWF atmospheric reanalysis of global climate.
 Copernicus Climate Change Service Climate Data Store (CDS), (access date), https://cds.climate.copernicus.eu/cdsapp#!/home
 Number 2 data from = Sentinel-5P NRTI CLOUD: Near Real-Time Cloud were taken for the following point: it retrieves the cloud fraction using measurements in the UV/VIS spectral regions and ROCINN retrieves the cloud height (pressure) and optical thickness (albedo) using measurements in and around the oxygen A-band at 760 nm.

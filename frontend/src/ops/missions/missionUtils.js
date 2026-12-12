@@ -14,6 +14,41 @@ export function asArray(data) {
   return [];
 }
 
+// Il backend confronta status per uguaglianza e accetta un solo stato per richiesta.
+export async function loadActiveFires(request) {
+  const statuses = ['detected', 'in_progress'];
+  try {
+    const pages = await Promise.all(statuses.map(async (status) => {
+      const url = `/api/incidents?status=${status}&limit=100`;
+      const first = await request(url);
+      const rows = [...asArray(first)];
+      // Limita la lettura al conteggio iniziale anche se arrivano nuovi eventi.
+      const total = Number(first?.count);
+      while (rows.length && Number.isSafeInteger(total) && rows.length < total) {
+        const next = asArray(await request(`${url}&offset=${rows.length}`));
+        if (!next.length) break;
+        rows.push(...next);
+      }
+      return rows;
+    }));
+    // Un incidente pu� cambiare stato tra le due letture.
+    const fires = new Map();
+    for (const page of pages) {
+      for (const fire of page) {
+        if (statuses.includes(fire.status)) fires.set(String(fire.id), fire);
+      }
+    }
+    return [...fires.values()];
+  } catch (error) {
+    try {
+      const data = await request('/api/fire-events');
+      return asArray(data).filter((fire) => statuses.includes(fire.status));
+    } catch {
+      throw error;
+    }
+  }
+}
+
 // `waypoints` è JSON nel model Mission: può arrivare array, stringa JSON o
 // null a seconda del driver/DB. Restituisce sempre un array di oggetti.
 export function parseWaypoints(value) {

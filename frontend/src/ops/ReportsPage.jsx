@@ -67,8 +67,8 @@ export default function ReportsPage() {
       })
       .catch((error) => {
         if (cancelled) return;
+        setAudit(null);
         if (isForbiddenError(error)) {
-          setAudit(null);
           setAuditForbidden(true);
         } else {
           setAuditError(errorMessage(error));
@@ -93,7 +93,9 @@ export default function ReportsPage() {
         if (!cancelled) setIncidents(normalizeList(data));
       })
       .catch((error) => {
-        if (!cancelled) setIncidentsError(errorMessage(error));
+        if (cancelled) return;
+        setIncidents(null);
+        setIncidentsError(errorMessage(error));
       })
       .finally(() => {
         if (!cancelled) setIncidentsLoading(false);
@@ -147,6 +149,7 @@ export default function ReportsPage() {
 
   function handleFilterSubmit(event) {
     event.preventDefault();
+    setAudit(null);
     setAppliedFilters({
       action: actionFilter.trim(),
       entity: entityFilter.trim(),
@@ -157,6 +160,7 @@ export default function ReportsPage() {
   function resetFilters() {
     setActionFilter('');
     setEntityFilter('');
+    setAudit(null);
     setAppliedFilters({ action: '', entity: '' });
     reloadAll();
   }

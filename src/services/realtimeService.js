@@ -27,7 +27,7 @@ function socketAuth(socket, next) {
     const decoded = jwt.verify(token, environment.jwtSecret);
     socket.user = { id: decoded.id, role: decoded.role };
     return next();
-  } catch (err) {
+  } catch {
     return next(new Error('unauthorized: invalid token'));
   }
 }

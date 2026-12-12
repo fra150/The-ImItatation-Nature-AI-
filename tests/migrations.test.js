@@ -44,6 +44,24 @@ describe('migrations (SQLite :memory: dedicato)', () => {
     await sequelize.close();
   });
 
+  test('status e down su database vuoto lasciano lo schema intatto', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    try {
+      const options = { sequelize: db, quiet: true };
+      await expect(runMigrations({ ...options, direction: 'status' }))
+        .resolves.toMatchObject({ applied: [], pending: [INITIAL] });
+      await expect(runMigrations({ ...options, direction: 'down' }))
+        .resolves.toMatchObject({ reverted: [] });
+      await expect(runMigrations({ ...options, direction: 'down', to: INITIAL }))
+        .rejects.toThrow(/non applicata/);
+      await expect(runMigrations({ ...options, direction: 'up', to: 'inesistente' }))
+        .rejects.toThrow(/non trovata/);
+      expect(await db.getQueryInterface().showAllTables()).toEqual([]);
+    } finally {
+      await db.close();
+    }
+  });
+
   test('up applica la migrazione iniziale e crea tutte le tabelle', async () => {
     const result = await runMigrations({ sequelize, direction: 'up', quiet: true });
 
@@ -205,6 +223,7 @@ describe('migrations (SQLite :memory: dedicato)', () => {
 
     const status = await runMigrations({ sequelize, direction: 'status', quiet: true });
     expect(status.migrations).toContain(INITIAL);
+    expect(status.applied).toEqual([INITIAL]);
     expect(status.pending).toEqual([]);
 
     const rows = await queryInterface().select(null, META_TABLE, {
@@ -283,6 +302,9 @@ module.exports = {
         quiet: true,
       });
       expect(upToFirst.applied).toEqual(['20990101000000-first.js']);
+      await expect(runMigrations({
+        sequelize: isolated, direction: 'down', to: '', migrationsDir: dir, quiet: true,
+      })).rejects.toThrow(/--to richiede/);
 
       await expect(
         runMigrations({
