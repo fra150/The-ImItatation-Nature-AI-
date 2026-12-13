@@ -37,7 +37,7 @@ test.describe('Autenticazione e gating ruoli', () => {
     await page.getByPlaceholder('Password').fill('Password-sbagliata!');
     await page.getByRole('button', { name: 'Login', exact: true }).click();
 
-    await expect(page.locator('.error')).toContainText(/invalid credentials/i);
+    await expect(page.locator('.error')).toContainText(/Nome utente o password errati/i);
     await expect(page).toHaveURL(/\/login$/);
 
     // Nessun token (né access né refresh) finisce in localStorage.

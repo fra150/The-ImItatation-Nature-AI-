@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { DRONE_STATUS_LABEL } from '../ops/format';
 import { api } from '../api';
 
 // Metriche degli sparkline: etichetta, unità, precisione e colore del tema.
@@ -162,7 +163,7 @@ export default function DroneHistory({ drones = [] }) {
   return (
     <div className="card dh-card">
       <div className="dh-head">
-        <h2>📈 Storico telemetria</h2>
+        <h2>Storico telemetria</h2>
         <div className="dh-controls">
           <label className="dh-field">
             <span>Drone</span>
@@ -170,7 +171,7 @@ export default function DroneHistory({ drones = [] }) {
               {drones.length ? (
                 drones.map((d) => (
                   <option key={d.id} value={String(d.id)}>
-                    {[d.identifier || d.model || `Drone ${d.id}`, d.status].filter(Boolean).join(' · ')}
+                    {[d.identifier || d.model || `Drone ${d.id}`, DRONE_STATUS_LABEL[d.status]].filter(Boolean).join(' · ')}
                   </option>
                 ))
               ) : (

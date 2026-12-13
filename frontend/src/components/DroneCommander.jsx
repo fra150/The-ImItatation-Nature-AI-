@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DRONE_STATUS_LABEL } from '../ops/format';
 import { api } from '../api';
 import { useAuth } from '../auth';
 
@@ -36,7 +37,7 @@ export default function DroneCommander({ drones, onChanged }) {
   if (!canCommand) {
     return (
       <div className="card">
-        <h3>🚁 Comando droni</h3>
+        <h3>Comando droni</h3>
         <p className="muted">Solo operator/admin possono inviare comandi (tuo ruolo: {role || 'sconosciuto'}).</p>
       </div>
     );
@@ -44,14 +45,14 @@ export default function DroneCommander({ drones, onChanged }) {
 
   return (
     <div className="card">
-      <h3>🚁 Comando droni</h3>
+      <h3>Comando droni</h3>
       <label>
         Drone{' '}
         <select value={droneId} onChange={(e) => setDroneId(e.target.value)} disabled={busy}>
           <option value="">— seleziona —</option>
           {drones.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.identifier || d.model} · {d.status}
+              {d.identifier || d.model} · {DRONE_STATUS_LABEL[d.status]}
             </option>
           ))}
         </select>

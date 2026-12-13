@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth';
 import useRealtimeRefresh from './useRealtimeRefresh';
 import AreasPanel from './resources/AreasPanel';
@@ -17,7 +18,8 @@ export default function ResourcesPage() {
   const isAdmin = role === 'admin';
   const canMutate = isAdmin || role === 'operator';
 
-  const [tab, setTab] = useState('areas');
+  const [params, setParams] = useSearchParams();
+  const tab = ['sensors', 'users'].includes(params.get('tab')) ? params.get('tab') : 'areas';
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Aree e sensori possono cambiare durante un'operazione: ricarica la tab
@@ -25,8 +27,8 @@ export default function ResourcesPage() {
   useRealtimeRefresh(() => setRefreshKey((value) => value + 1));
 
   useEffect(() => {
-    if (!isAdmin && tab === 'users') setTab('areas');
-  }, [isAdmin, tab]);
+    if (!isAdmin && tab === 'users') setParams({}, { replace: true });
+  }, [isAdmin, tab, setParams]);
 
   const tabs = isAdmin ? [...BASE_TABS, { key: 'users', label: 'Utenti' }] : BASE_TABS;
   const activeTab = !isAdmin && tab === 'users' ? 'areas' : tab;
@@ -61,7 +63,7 @@ export default function ResourcesPage() {
             id={`resources-tab-${item.key}`}
             aria-selected={activeTab === item.key}
             className={`ops-tab${activeTab === item.key ? ' active' : ''}`}
-            onClick={() => setTab(item.key)}
+            onClick={() => setParams({ tab: item.key })}
           >
             {item.label}
           </button>

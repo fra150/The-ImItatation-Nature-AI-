@@ -1,0 +1,167 @@
+.na-auth {
+  --auth-green: #096452;
+  --auth-muted: #526963;
+  display: grid;
+  grid-template-columns: minmax(450px, 46%) 1fr;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #fff;
+  color: #122f29;
+  color-scheme: light;
+}
+.na-auth-panel {
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  padding: clamp(26px, 4vw, 68px);
+}
+.na-auth-panel > header { align-self: start; padding-bottom: 48px; }
+.na-auth-content { width: min(100%, 388px); margin-inline: auto; }
+.na-auth-content h1 {
+  margin: 0;
+  font-size: clamp(32px, 3vw, 42px);
+  letter-spacing: -.05em;
+  font-weight: 680;
+  line-height: 1.14;
+}
+.na-auth-content > p {
+  margin: 12px 0 34px;
+  color: var(--auth-muted);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.na-auth-content form { display: grid; gap: 21px; }
+.na-auth-field { display: grid; gap: 8px; }
+.na-auth-field label { font-size: 14px; font-weight: 590; }
+.na-auth-field small { color: var(--auth-muted); font-size: 12px; line-height: 1.5; }
+.na-auth-input {
+  display: flex;
+  align-items: center;
+  padding-left: 15px;
+  border-radius: 11px;
+  border: 1px solid #bdcbc6;
+  color: #637a73;
+  transition: border-color .15s, box-shadow .15s;
+}
+.na-auth-input:focus-within {
+  border-color: var(--auth-green);
+  color: var(--auth-green);
+  box-shadow: 0 0 0 3px #d5f3e8;
+}
+.na-auth-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  height: 48px;
+  font: inherit;
+  font-size: 16px;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+  background: transparent;
+  color: #122f29;
+}
+.na-auth-input input::placeholder { color: #697d77; font-size: 14px; }
+.na-auth-content button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  transition: background-color .15s;
+}
+.na-auth-content .na-auth-visibility {
+  color: inherit;
+  background: transparent;
+  width: 44px;
+  height: 44px;
+  margin-right: 2px;
+  border-radius: 8px;
+}
+.na-auth-visibility:hover { color: var(--auth-green); background-color: #eaf7f1; }
+.na-auth-content .na-auth-submit {
+  margin-top: 6px;
+  gap: 12px;
+  min-height: 50px;
+  border-radius: 11px;
+  color: white;
+  font-size: 15px;
+  font-weight: 620;
+  background: var(--auth-green);
+  box-shadow: 0 2px 4px #083a3021;
+}
+.na-auth-submit:hover:not(:disabled) { background: #074c40; }
+.na-auth-submit:disabled { opacity: .7; cursor: wait; }
+.na-auth-content :is(a, button):focus-visible {
+  outline: 3px solid #127860;
+  outline-offset: 3px;
+}
+.na-auth-content .error {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  background: #fff1ed;
+  color: #9f3320;
+}
+.na-auth-content .error svg { flex: none; margin-top: 1px; }
+.na-auth-switch {
+  margin-top: 26px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--auth-muted);
+}
+.na-auth-switch a {
+  text-decoration: none;
+  font-weight: 620;
+  color: var(--auth-green);
+}
+.na-auth-switch a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.na-auth-terrain {
+  position: relative;
+  margin: 16px 16px 16px 0;
+  overflow: hidden;
+  border-radius: 24px;
+  background: #103c32;
+}
+.na-auth-terrain img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.na-auth-terrain figcaption {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 100px clamp(24px, 3.2vw, 56px) clamp(24px, 3.2vw, 56px);
+  background: linear-gradient(transparent, #04251ee6);
+  color: #fff;
+  font-size: 15px;
+}
+.na-auth-terrain figcaption svg { color: #a5f5cf; }
+.na-auth-terrain figcaption span {
+  padding-left: 12px;
+  border-left: 1px solid #ffffff63;
+  font-size: 13px;
+  color: #ecfaf4;
+}
+@media (max-width: 780px) {
+  .na-auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .na-auth-terrain { grid-row: 1; height: clamp(105px, 19svh, 180px); margin: 10px; border-radius: 17px; }
+  .na-auth-terrain figcaption { padding: 48px 18px 16px; font-size: 14px; }
+  .na-auth-panel { display: block; padding: 20px 24px 36px; }
+  .na-auth-panel > header { max-width: 388px; margin-inline: auto; padding-bottom: 32px; }
+  .na-auth-content > p { margin: 9px 0 24px; }
+}
+@media (max-width: 780px) and (max-height: 700px) {
+  .na-auth-terrain { display: none; }
+}

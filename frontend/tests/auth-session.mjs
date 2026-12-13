@@ -1,4 +1,4 @@
-// Eseguire con node --test frontend/tests/auth-session.mjs (Node 22+).
+// Eseguire con node --test frontend/tests/auth-session.mjs (Node 20+).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -11,6 +11,16 @@ const { code } = await transformWithEsbuild(source, 'api.js', {
     VITE_CSRF_HEADER_NAME: 'X-Pilot-CSRF',
   }) },
 });
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
 
 async function setup(t, fetch) {
   const storage = new Map();
@@ -38,8 +48,8 @@ async function setup(t, fetch) {
 }
 
 test('logout immediato, revoca dopo la rotazione e nessuna sessione ripristinata', async t => {
-  const started = Promise.withResolvers();
-  const refresh = Promise.withResolvers();
+  const started = deferred();
+  const refresh = deferred();
   const requests = [];
   const client = await setup(t, (url, { headers }) => {
     requests.push([new URL(url).pathname, headers['X-Pilot-CSRF']]);
@@ -67,7 +77,7 @@ test('logout immediato, revoca dopo la rotazione e nessuna sessione ripristinata
 });
 
 test('un 401 tardivo non ripete la mutazione sotto un altro account', async t => {
-  const response = Promise.withResolvers();
+  const response = deferred();
   let count = 0;
   const client = await setup(t, () => {
     count++;
@@ -82,7 +92,7 @@ test('un 401 tardivo non ripete la mutazione sotto un altro account', async t =>
 });
 
 test('il login successivo attende il logout anche quando la revoca fallisce', async t => {
-  const revoke = Promise.withResolvers();
+  const revoke = deferred();
   const requests = [];
   const client = await setup(t, url => {
     requests.push(new URL(url).pathname);
