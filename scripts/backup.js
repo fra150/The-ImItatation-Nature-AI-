@@ -467,6 +467,13 @@ async function backupSqlite(options, artifact) {
 
   try {
     const stat = await fsp.stat(sourcePath);
+    // SQLite interpreta un file troncato a zero byte come un database nuovo.
+    // VACUUM INTO lo renderebbe valido e la retention eliminerebbe le copie sane.
+    if (stat.isFile() && stat.size === 0) {
+      throw new BackupError('Database SQLite vuoto o troncato: ' + sourcePath, {
+        code: 'SQLITE_DB_EMPTY',
+      });
+    }
     if (!stat.isFile()) {
       throw new BackupError(`DB_STORAGE non è un file: ${sourcePath}`);
     }

@@ -10,6 +10,7 @@ const CSRF_COOKIE = import.meta.env.VITE_CSRF_COOKIE_NAME || 'csrf_token';
 const CSRF_HEADER = import.meta.env.VITE_CSRF_HEADER_NAME || 'X-CSRF-Token';
 
 let accessToken = null;
+let sessionUser = null;
 let sessionVersion = 0;
 let logoutPromise = null;
 let refreshPromise = null;
@@ -19,10 +20,11 @@ let csrfTokenMemory = null;
 
 export const getAccessToken = () => accessToken;
 
-export function setAccessToken(value) {
+export function setAccessToken(value, user = null) {
   // Login e logout cambiano sessione, la rotazione del token no.
   sessionVersion++;
   accessToken = value || null;
+  storeUser(accessToken ? user : null);
 }
 
 // CSRF double-submit: il backend emette un cookie `csrf_token` leggibile da JS
@@ -65,22 +67,17 @@ async function ensureCsrfToken() {
   return csrfBootstrap;
 }
 
-function readStoredUser() {
-  try {
-    return JSON.parse(localStorage.getItem('user'));
-  } catch {
-    return null;
-  }
-}
-
+// L'identità della sessione rimane legata al token di questa scheda.
+// La cache condivisa può essere sovrascritta da un altro account o disabilitata.
 function storeUser(user) {
-  if (user && user.username) {
-    localStorage.setItem(
-      'user',
-      JSON.stringify({ id: user.id, username: user.username, role: user.role }),
-    );
-  } else {
-    localStorage.removeItem('user');
+  sessionUser = user?.username
+    ? { id: user.id, username: user.username, role: user.role }
+    : null;
+  try {
+    if (sessionUser) localStorage.setItem('user', JSON.stringify(sessionUser));
+    else localStorage.removeItem('user');
+  } catch {
+    // Lo storage non deve impedire il login o la notifica di logout.
   }
 }
 
@@ -89,7 +86,6 @@ function storeUser(user) {
 function clearSession() {
   setAccessToken(null);
   csrfTokenMemory = null;
-  localStorage.removeItem('user');
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:logout'));
 }
 
@@ -142,7 +138,9 @@ async function requestRefresh() {
         if (logoutPromise && typeof data?.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
         return { ok: false };
       }
-      if (!data?.token) {
+      // Un login in un'altra scheda può aver cambiato il cookie di refresh.
+      // Evita di ripetere una mutazione con l'identità del nuovo account.
+      if (!data?.token || (sessionUser?.id != null && sessionUser.id !== data.user?.id)) {
         clearSession();
         return { ok: false };
       }
@@ -150,7 +148,7 @@ async function requestRefresh() {
       if (typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
       storeUser(data.user);
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:refresh'));
-      return { ok: true, token: data.token, user: data.user || readStoredUser() };
+      return { ok: true, token: data.token, user: sessionUser };
     } catch {
       // Rete assente: conserva lo stato locale e riprova alla prossima 401.
       return { ok: false, transient: true };
@@ -174,7 +172,6 @@ export function logoutSession() {
       csrfTokenMemory = null;
       logoutPromise = null;
     });
-  localStorage.removeItem('user');
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth:logout'));
   return logoutPromise;
 }
@@ -190,7 +187,7 @@ export function restoreSession() {
   const version = sessionVersion;
   bootRestore = requestRefresh().then((result) => {
     if (!result.ok || version !== sessionVersion) return null;
-    return { token: accessToken, user: readStoredUser() };
+    return { token: accessToken, user: sessionUser };
   }).finally(() => {
     bootRestore = null;
   });
@@ -235,4 +232,4 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
 }
 
 export const API_BASE = BASE;
-export const readUser = readStoredUser;
+export const readUser = () => sessionUser;

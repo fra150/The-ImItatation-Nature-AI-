@@ -51,7 +51,7 @@ export default defineConfig({
       cwd: '.',
       url: 'http://127.0.0.1:3001/health',
       timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       env: {
         JWT_SECRET: 'e2e-secret',
         DB_DIALECT: 'sqlite',
@@ -62,11 +62,11 @@ export default defineConfig({
       },
     },
     {
-      command: 'npm run dev -- --host 127.0.0.1 --port 5173',
+      command: 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort',
       cwd: '.',
       url: 'http://127.0.0.1:5173',
       timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       env: {
         VITE_API_URL: 'http://127.0.0.1:3001',
       },

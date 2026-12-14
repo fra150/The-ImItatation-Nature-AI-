@@ -42,8 +42,7 @@ npx playwright show-report                  # report HTML dell'ultima run
 ## Troubleshooting
 
 - **"port is already used"**: fermare eventuali `npm run dev` / `node src/app.js`
-  locali. Fuori dalla CI Playwright riusa server già attivi solo se rispondono
-  su 3001/5173; per un run pulito conviene non averne.
+  locali. Playwright richiede le porte 3001 e 5173 libere per isolare i test dai server di sviluppo.
 - **Chrome di sistema non parte**: togliere `PW_CHANNEL` e usare Chromium
   (`npx playwright install chromium`).
 - **Schermata bianca / errori console**: controllare i log dei webServer nel

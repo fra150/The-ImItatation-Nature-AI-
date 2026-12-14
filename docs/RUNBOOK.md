@@ -896,18 +896,45 @@ Da compilare e conservare (nome, data/ora, commit):
   [`PILOT_READINESS.md`](./PILOT_READINESS.md). Questo runbook non rende il
   sistema idoneo all'uso safety-critical.
 
-## Prova locale di ripristino PostgreSQL · 12 dicembre 2026
+## Prove isolate di servizio e ripristino · 14 dicembre 2026
 
-Dalla radice del progetto eseguire `node scripts/restore-drill.js` con Docker
-attivo e Compose con supporto a `!reset` (verificato con v5.6.1).
-Lo script crea un progetto casuale senza porte pubblicate, avvia PostgreSQL 16,
-Mosquitto, frontend Nginx e backend, esegue le migrazioni e controlla `/health/ready`.
-Inserisce 1.000 utenti sintetici, usa `pg_dump -Fc` nel container e ripristina
-in un secondo database. Confronta elenco delle tabelle pubbliche, conteggio
-utenti e checksum dei nomi ordinati per ID. Alla fine rimuove i volumi del
-progetto temporaneo. In caso di interruzione controllare il nome del progetto
-stampato all’avvio prima di rimuovere eventuali risorse residue.
+Eseguire dalla radice con Node 20.17+ e dipendenze installate. Per le prove Docker
+serve Compose con supporto a `!reset`. Annotare il progetto casuale stampato
+all'avvio. Gli script eliminano i propri volumi al termine. Dopo un'interruzione
+forzata verificare eventuali residui usando il nome esatto del progetto.
 
-La misura include creazione DB, restore e controlli. Esclude dump, trasferimento,
-riavvio del servizio e cambio di database. Il test locale non valida i backup
-off-site, il comando backup.js sull’host o il tempo di ripresa in staging.
+### HTTPS e sessioni
+
+Installare anche le dipendenze in `frontend/`. Usare OpenSSL nel PATH, quello
+di Git per Windows oppure impostare `OPENSSL_BIN`. Il certificato temporaneo
+viene considerato attendibile solo dai client della prova.
+
+- `npm run drill:tls` usa un proxy Node e SQLite in memoria. Controlla redirect,
+  HSTS, cookie, CSRF, rinnovo, riconnessione WSS con JWT e revoca dopo logout.
+- `npm run drill:staging` avvia le immagini applicative, PostgreSQL, Mosquitto
+  e Nginx. Riservare le porte locali 18080 e 18443. Verifica anche la pagina
+  della console, l'indirizzo API nella build e le sonde di disponibilità.
+  La prova usa client HTTP e Socket.IO e non esegue JavaScript nel browser.
+
+Sul dominio di staging ripetere il flusso con un account di prova nel browser.
+Registrare URL, versione, catena del certificato, esito di login e rinnovo,
+riconnessione dopo perdita di rete, logout e risposte delle sonde. Omettere
+token e cookie dal verbale.
+
+### PostgreSQL e rollback
+
+`npm run drill:restore` crea 1.000 utenti sintetici e un'area. Dopo il dump
+modifica solo l'area originale. Ripristina in un secondo database, confronta
+tabelle, numero di utenti e checksum dei nomi ordinati per ID. Ricrea il
+backend sul database recuperato e poi su quello originale. A ogni passaggio
+controlla `/health/ready` e il nome dell'area tramite `/api/areas/areas`.
+
+Con GnuPG, `npm run drill:restore -- --encrypted` usa lo stesso processo di
+cifratura del [backup fuori sede](BACKUP_OFFSITE.md) su una cartella locale,
+con monitor simulato. Il dump viene creato nel container PostgreSQL. Il
+ripristino usa la copia decifrata dall'archivio pubblicato.
+
+Il tempo di ripresa parte dalla creazione del database e termina alla lettura
+API. Dump, eventuale decifratura e trasferimento sono esclusi. Il rollback
+misura la ricreazione del backend e la verifica sul database originale.
+Per provare separatamente errori di cifratura e notifica usare `npm run drill:backup`.

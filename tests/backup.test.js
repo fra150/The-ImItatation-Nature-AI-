@@ -311,3 +311,35 @@ test('senza configurazione usa SQLite e gestisce gli indirizzi IPv6 PostgreSQL',
     process.env = original;
   }
 });
+
+test('una sorgente SQLite troncata non sostituisce gli archivi esistenti', async () => {
+  const dir = makeTempDir();
+  const outDir = path.join(dir, 'out');
+  const dbPath = await createSourceDb(dir);
+  const opts = { dialect: 'sqlite', dbPath, outDir, retentionDays: 1 };
+  const last = await runBackup(opts);
+  const old = new Date(Date.now() - 3 * DAY_MS);
+  fs.utimesSync(last.file, old, old);
+  fs.truncateSync(dbPath);
+  await expect(runBackup(opts)).rejects.toMatchObject({ code: 'SQLITE_DB_EMPTY' });
+  expect(fs.readdirSync(outDir)).toEqual([path.basename(last.file)]);
+});
+
+test('la chiave del backup remoto non viene alterata silenziosamente', async () => {
+  const { runJob } = require('../scripts/backup-offsite');
+  const dir = makeTempDir();
+  const env = {
+    OFFSITE_DIR: dir, OFFSITE_ID: 'test',
+    OFFSITE_KEY_FILE: path.join(dir, 'key'),
+    OFFSITE_WEBHOOK_FILE: path.join(dir, 'monitor'),
+  };
+  fs.writeFileSync(env.OFFSITE_KEY_FILE, ' ' + 'x'.repeat(32) + '\n');
+  fs.writeFileSync(env.OFFSITE_WEBHOOK_FILE, 'https://test.invalid/');
+  fs.writeFileSync(path.join(dir, '.nature-backup-target'), 'test');
+  const backup = jest.fn();
+  const notify = jest.fn(async () => ({ ok: true }));
+  await expect(runJob(env, backup, notify)).rejects.toThrow('config failed');
+  expect(backup).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(notify.mock.calls[0][1].body).status).toBe('failed');
+});

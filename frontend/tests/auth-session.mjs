@@ -108,3 +108,38 @@ test('il login successivo attende il logout anche quando la revoca fallisce', as
   assert.equal((await login).token, 'new');
   assert.deepEqual(requests, ['/auth/logout', '/auth/login']);
 });
+
+test('il cambio di account in un’altra scheda non trasferisce una mutazione al nuovo utente', async t => {
+  const calls = [];
+  const other = { id: 2, username: 'other', role: 'admin' };
+  const client = await setup(t, (url, options) => {
+    calls.push([new URL(url).pathname, options.headers.Authorization]);
+    if (url.endsWith('/auth/refresh')) return Response.json({ token: 'new', user: other });
+    return Response.json({}, { status: 401 });
+  });
+  client.setAccessToken('old', { id: 1, username: 'first', role: 'operator' });
+  localStorage.setItem('user', JSON.stringify(other));
+  let logouts = 0;
+  globalThis.window.addEventListener('auth:logout', () => logouts++);
+  await assert.rejects(client.api('/api/example', { method: 'PATCH' }), /401/);
+  assert.deepEqual(calls, [['/api/example', 'Bearer old'], ['/auth/refresh', undefined]]);
+  assert.equal(logouts, 1);
+  assert.equal(client.getAccessToken(), null);
+  assert.equal(client.readUser(), null);
+});
+
+test('la sessione e il logout locale funzionano con lo storage disabilitato', async t => {
+  const user = { id: 1, username: 'first', role: 'operator' };
+  const client = await setup(t, url => url.endsWith('/auth/refresh')
+    ? Response.json({ token: 'renewed', user })
+    : Response.json({}));
+  localStorage.setItem = localStorage.removeItem = () => { throw new Error('Storage disabled'); };
+  client.setAccessToken('old', user);
+  assert.deepEqual(client.readUser(), user);
+  assert.deepEqual(await client.restoreSession(), { token: 'renewed', user });
+  let loggedOut = false;
+  globalThis.window.addEventListener('auth:logout', () => { loggedOut = true; });
+  await client.logoutSession();
+  assert.equal(loggedOut, true);
+  assert.equal(client.readUser(), null);
+});

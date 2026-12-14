@@ -1,6 +1,22 @@
 const logger = require('../utils/logger');
 
+// Il parser JSON puo includere frammenti del corpo nel messaggio di errore.
+// Limitiamo sia la risposta sia il log ai dati della richiesta HTTP.
+const parserErrors = new Map([
+  ['entity.parse.failed', [400, 'Invalid JSON body']],
+  ['entity.too.large', [413, 'Request body too large']],
+  ['encoding.unsupported', [415, 'Unsupported content encoding']],
+  ['charset.unsupported', [415, 'Unsupported charset']],
+  ['request.size.invalid', [400, 'Invalid request size']],
+]);
+
 const errorHandler = (err, req, res, next) => {
+  const parserError = parserErrors.get(err.type);
+  if (parserError && !res.headersSent) {
+    const [status, error] = parserError;
+    return res.status(status).json({ error, requestId: req.id });
+  }
+
   // Correla l'errore alla richiesta nei log, senza esporre stack al client.
   const log = req && req.log && typeof req.log.error === 'function' ? req.log : logger;
   log.error(err.message, {

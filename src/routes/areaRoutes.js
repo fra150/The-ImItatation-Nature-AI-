@@ -13,6 +13,14 @@ const {
   monitorAreaai,
 } = require('../controllers/areaController');
 
+// Use the same signed INTEGER range on SQLite and PostgreSQL.
+router.param('id', (req, res, next, id) => {
+  if (!/^\d+$/.test(id) || Number(id) < 1 || Number(id) > 2147483647) {
+    return res.status(400).json({ error: 'Invalid area ID' });
+  }
+  return next();
+});
+
 // Create a new area
 router.post('/areas', validateAreaData, createArea);
 

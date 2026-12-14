@@ -1,0 +1,40 @@
+# Sovrapposizione per scripts/staging-drill.js. Richiede Compose >= 2.24.4.
+services:
+  backend:
+    restart: "no"
+    ports: !reset []
+    environment:
+      TRUST_PROXY: "1"
+      FORCE_HTTPS: "true"
+      HTTPS_REDIRECT_INCLUDE_HEALTH: "false"
+      AUTH_COOKIE_SECURE: "true"
+      AUTH_REFRESH_IN_BODY: "false"
+      CORS_ORIGINS: https://127.0.0.1:18443
+  mosquitto:
+    restart: "no"
+    ports: !reset []
+  frontend:
+    restart: "no"
+    ports: !reset []
+    build:
+      args:
+        VITE_API_URL: https://127.0.0.1:18443
+  gateway:
+    image: nginx:1.27-alpine
+    depends_on:
+      frontend:
+        condition: service_started
+    ports:
+      - "127.0.0.1:18443:8443"
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./docker/staging.conf:/etc/nginx/conf.d/default.conf:ro
+      - type: bind
+        source: ${DRILL_TLS_DIR:?directory TLS temporanea richiesta}
+        target: /etc/nginx/tls
+        read_only: true
+    networks: [backend, edge]
+networks:
+  backend:
+    internal: true
+  edge: {}

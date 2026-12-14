@@ -57,11 +57,10 @@ export function AuthProvider({ children }) {
     if (!data?.token) {
       throw new Error('Risposta di login non valida (token mancante)');
     }
-    setAccessToken(data.token);
     const u = data?.user && data.user.username
       ? { id: data.user.id, username: data.user.username, role: data.user.role }
       : { username };
-    localStorage.setItem('user', JSON.stringify(u));
+    setAccessToken(data.token, u);
     setToken(data.token);
     setUser(u);
   }

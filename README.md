@@ -62,7 +62,7 @@ Physical/virtual drones & IoT sensors
 
 ### Prerequisites
 
-- Node.js **20+** (CI uses Node 20/22).
+- Node.js **20.17+** (CI uses Node 20/22).
 - Docker, **only** for the optional MQTT broker or the full Compose stack.
 
 ### Setup
@@ -139,8 +139,8 @@ Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/RUNBOOK.md
 - **Fire lifecycle is intentionally simplified**: any successful extinguishing-agent release on an assigned drone closes the fire. It is not a fire-physics simulation.
 - **Single-tenant.** RBAC exists, but there is no organization/tenant isolation, billing, SSO/MFA or admin console.
 - **Availability is single-instance.** SQLite or one PostgreSQL instance, in-memory rate limiting and in-memory Socket.io (no Redis adapter); no HA/PITR.
-- **Security is hardened but not certified.** Cookie auth, CSRF double-submit, HTTPS redirect (`FORCE_HTTPS`), certificate/TLS setup, secret rotation, a penetration test and dependency scanning are still open. `npm audit fix` removed the non-breaking advisories; 13 production advisories remain (mostly transitive or requiring major upgrades: `sharp`, `nodemailer`, `bcrypt`→`bcryptjs`, `sequelize`/Earth Engine). The critical `tar` advisory is install-time only via `bcrypt`'s native build chain.
-- **PostgreSQL backup/restore is implemented but not verified here** (`pg_dump`/`pg_restore` absent from this machine); SQLite backup/restore was drilled successfully. Backups are not encrypted by the script.
+- **Security checks.** Run `npm run drill:tls` and `npm run drill:staging` for local session and proxy checks. Run `npm audit` at the root and in `frontend/` for current dependency findings. The backend still has transitive advisories, including `tar` via SQLite. Public TLS configuration and independent security review remain open.
+- **Recovery.** `npm run drill:restore -- --encrypted` exercises PostgreSQL recovery and rollback using synthetic data and a local GPG archive. Actual off-site storage and alerts require [separate configuration and testing](docs/BACKUP_OFFSITE.md).
 - **TensorFlow was removed.** The previous "AI model" trained on random data at every boot and was deleted along with `@tensorflow/tfjs-node`; the AI surface is Gemini-based and optional.
 
 ## Pilot Readiness

@@ -62,24 +62,22 @@ const monitorAreaai = async (req, res) => {
  */
 const validateAreaData = [
   body('name')
-    .notEmpty()
-    .withMessage('Area name is required')
-    .isString()
-    .withMessage('Area name must be a string'),
-  body('dimensions').isObject().withMessage('Dimensions must be an object').optional(), // Dimensions are optional to allow updating other fields
-  body('dimensions.width')
-    .isNumeric()
-    .withMessage('Width must be a number')
-    .toFloat()
-    .withMessage('Width must be a decimal number')
-    .optional(), // Dimensions are optional to allow updating other fields
-  body('dimensions.length')
-    .isNumeric()
-    .withMessage('Length must be a number')
-    .toFloat()
-    .withMessage('Length must be a decimal number')
-    .optional(),
-  body('location').isObject().withMessage('Location must be an object').optional(),
+    .isString().bail().trim()
+    .isLength({ min: 1, max: 255 })
+    .withMessage('Area name must contain 1 to 255 characters'),
+  // The schema has no dimensions column. Never acknowledge a discarded write.
+  body('dimensions').not().exists().withMessage('Area dimensions are not supported'),
+  body('location')
+    .if((value, { req }) => req.method === 'POST' || value !== undefined)
+    .isObject().bail()
+    .custom(value => {
+      if ('latitude' in value || 'longitude' in value) {
+        return ['latitude', 'longitude'].every(key => ['string', 'number'].includes(typeof value[key]));
+      }
+      // Preserve the GeoJSON representation supported by the model.
+      return typeof value.type === 'string' && Array.isArray(value.coordinates) && value.coordinates.length > 0;
+    })
+    .withMessage('Provide latitude and longitude or a GeoJSON geometry'),
   body('location.latitude')
     .isFloat({ min: -90, max: 90 })
     .withMessage('Latitude must be a decimal number between -90 and 90')
@@ -90,12 +88,38 @@ const validateAreaData = [
     .optional(),
   body('description').optional().isString().withMessage('Description must be a string'),
   body('riskLevel')
-    .optional()
+    .optional().isString().bail()
     .isIn(['low', 'medium', 'high'])
     .withMessage('Risk level must be one of: low, medium, high'),
   body('sensorIds').isArray().withMessage('Sensor IDs must be an array').optional(),
-  body('sensorIds.*').isInt().withMessage('Each sensor ID must be an integer').optional(),
+  body('sensorIds.*')
+    .custom(id => ['number', 'string'].includes(typeof id)).bail()
+    .isInt({ min: 1, max: 2147483647 }).toInt(),
 ];
+
+class MissingSensorError extends Error {}
+
+async function associateSensors(area, ids, transaction) {
+  if (ids === undefined) return;
+  const uniqueIds = [...new Set(ids)];
+  const sensors = await Sensor.findAll({
+    where: { id: uniqueIds }, transaction, lock: transaction.LOCK.UPDATE,
+    order: [['id', 'ASC']],
+  });
+  if (sensors.length !== uniqueIds.length) throw new MissingSensorError();
+  await area.setSensors(sensors, { transaction });
+}
+
+function areaWriteError(error, res) {
+  if (error instanceof MissingSensorError) {
+    return res.status(400).json({ error: 'One or more sensors do not exist' });
+  }
+  if (error.name === 'SequelizeUniqueConstraintError') {
+    return res.status(409).json({ error: 'An area with this name already exists' });
+  }
+  logger.error('Error saving area:', error);
+  return res.status(500).json({ error: 'Internal server error' });
+}
 
 /**
  * Create a new area.
@@ -103,10 +127,7 @@ const validateAreaData = [
  * @param {Object} req - The HTTP request.
  * @param {Object} req.body - The request body containing area data.
  * @param {string} req.body.name - The name of the area.
- * @param {Object} req.body.dimensions - The dimensions of the area (optional).
- * @param {number} req.body.dimensions.width - The width of the area.
- * @param {number} req.body.dimensions.length - The length of the area.
- * @param {Object} req.body.location - The location of the area (optional).
+ * @param {Object} req.body.location - The location of the area.
  * @param {number} req.body.location.latitude - The latitude of the area.
  * @param {number} req.body.location.longitude - The longitude of the area.
  * @param {Array} req.body.sensorIds - An array of sensor IDs to associate with the area (optional).
@@ -119,33 +140,18 @@ const createArea = async (req, res) => {
     return res.status(400).json({ errors: errors.array() });
   }
   try {
-    const { name, dimensions, location, description, riskLevel, sensorIds } = req.body;
-    // Check if an area with the same name already exists
-    const existingArea = await Area.findOne({ where: { name } });
-    if (existingArea) {
-      return res.status(409).json({ error: 'An area with this name already exists' });
-    }
-    const newArea = await Area.create({
-      name,
-      dimensions, // non è una colonna del model: Sequelize lo ignora (retrocompatibilità)
-      location,
-      description: description ?? null,
-      riskLevel: riskLevel || 'low',
+    const { name, location, description, riskLevel, sensorIds } = req.body;
+    const newArea = await Area.sequelize.transaction(async transaction => {
+      const area = await Area.create({
+        name, location, description: description ?? null, riskLevel: riskLevel || 'low',
+      }, { transaction });
+      await associateSensors(area, sensorIds, transaction);
+      return area;
     });
-    // Associate sensors with the area
-    if (sensorIds && sensorIds.length > 0) {
-      const sensors = await Sensor.findAll({
-        where: { id: sensorIds },
-      });
-      await newArea.setSensors(sensors);
-    }
-    // Plan resources (drones) for the area
-    await planResourcesForArea(newArea);
     logger.info(`New area created: ${newArea.name}`);
     res.status(201).json(newArea);
   } catch (error) {
-    logger.error('Error during area creation:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    return areaWriteError(error, res);
   }
 };
 
@@ -193,29 +199,19 @@ const updateArea = async (req, res) => {
   }
   try {
     const { id } = req.params;
-    const { name, dimensions, location, description, riskLevel, sensorIds } = req.body;
-    const area = await Area.findByPk(id);
-    if (!area) {
-      return res.status(404).json({ error: 'Area not found' });
-    }
-    const changes = { name, dimensions, location };
-    if (description !== undefined) changes.description = description;
-    if (riskLevel !== undefined) changes.riskLevel = riskLevel;
-    await area.update(changes);
-    // Update sensor association
-    if (sensorIds) {
-      const sensors = await Sensor.findAll({
-        where: { id: sensorIds },
-      });
-      await area.setSensors(sensors);
-    }
-    // Recalculate resource planning
-    await planResourcesForArea(area);
+    const { name, location, description, riskLevel, sensorIds } = req.body;
+    const area = await Area.sequelize.transaction(async transaction => {
+      const current = await Area.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!current) return null;
+      await current.update({ name, location, description, riskLevel }, { transaction });
+      await associateSensors(current, sensorIds, transaction);
+      return current;
+    });
+    if (!area) return res.status(404).json({ error: 'Area not found' });
     logger.info(`Area updated: ${area.name}`);
     res.json(area);
   } catch (error) {
-    logger.error('Error during area update:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    return areaWriteError(error, res);
   }
 };
 
@@ -236,31 +232,6 @@ const deleteArea = async (req, res) => {
   } catch (error) {
     logger.error('Error during area deletion:', error);
     res.status(500).json({ error: 'Internal server error' });
-  }
-};
-
-/**
- * Plan resources for an area.
- */
-const planResourcesForArea = async (area) => {
-  try {
-    // Implement here the logic to assign drones to the area
-    // This is just a simplified example. `dimensions` non è una colonna del
-    // model Area: se manca (sempre, oggi) la pianificazione viene saltata
-    // invece di far fallire il calcolo dentro il catch.
-    const dimensions = area.dimensions;
-    if (!dimensions || !Number.isFinite(Number(dimensions.width)) || !Number.isFinite(Number(dimensions.length))) {
-      return;
-    }
-    const availableDrones = await Drone.findAll({ where: { status: 'available' } });
-    const droneCount = Math.ceil((dimensions.width * dimensions.length) / 1000000); // 1 drone per km²
-    const assignedDrones = availableDrones.slice(0, droneCount);
-
-    await area.setDrones(assignedDrones);
-
-    logger.info(`Assigned ${assignedDrones.length} drones to area ${area.name}`);
-  } catch (error) {
-    logger.error('Error during resource planning:', error);
   }
 };
 

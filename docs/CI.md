@@ -5,15 +5,19 @@ Il workflow `.github/workflows/ci.yml` esegue tre job indipendenti su push verso
 
 | Job | Cosa verifica |
 | --- | --- |
-| `backend` | `npm ci` + `npm run lint` su JavaScript e JSX dell’intero progetto + suite Jest/Supertest (SQLite in-memory). |
+| `backend` | `npm ci` + `npm run lint` su JavaScript e JSX dellâ€™intero progetto + suite Jest/Supertest (SQLite in-memory). |
 | `frontend` | `npm ci` in `frontend/` + `node --test tests/*.mjs` + build Vite di produzione. |
-| `e2e` | Playwright su Chromium contro frontend e backend reali. |
+| `e2e` | TLS e riconnessione WSS, poi Playwright su Chromium contro frontend e backend reali. |
+
+## Isolamento dei test
+
+Jest usa SQLite in memoria anche se la shell configura un altro database. Playwright richiede le porte 3001 e 5173 libere e ricrea solo il database SQLite in `frontend/e2e/.tmp/`. Le prove PostgreSQL si eseguono separatamente con `npm run drill:restore`.
 
 ## Job `e2e`
 
 Il job usa Node.js 22 e:
 
-1. installa le dipendenze root e frontend;
+1. installa le dipendenze root e frontend ed esegue `npm run drill:tls` con OpenSSL e SQLite in memoria;
 2. installa Chromium con `npx playwright install --with-deps chromium`;
 3. esegue `npx playwright test` da `frontend/` con `CI=true`;
 4. carica sempre `frontend/playwright-report` e `frontend/test-results`

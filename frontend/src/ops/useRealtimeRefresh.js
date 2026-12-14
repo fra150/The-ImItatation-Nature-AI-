@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { socket } from '../socket';
+import { subscribeToRefresh } from './realtimeRefresh.js';
 
 const DEFAULT_EVENTS = ['drone:update', 'fire:new', 'fire:dispatch', 'fire:resolved'];
 
@@ -13,16 +14,7 @@ export default function useRealtimeRefresh(callback, events = DEFAULT_EVENTS) {
   const key = events.join('|');
 
   useEffect(() => {
-    let timer = null;
-    const onChange = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => cb.current?.(), 350);
-    };
-    events.forEach((event) => socket.on(event, onChange));
-    return () => {
-      clearTimeout(timer);
-      events.forEach((event) => socket.off(event, onChange));
-    };
+    return subscribeToRefresh(socket, events, () => cb.current?.());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 }

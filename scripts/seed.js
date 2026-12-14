@@ -2,16 +2,16 @@
 // incendio). Uso: `npm run seed`. Resetta le tabelle (force) e le ripopola.
 // Gira sul DB configurato in .env (default: SQLite -> database.sqlite).
 require('dotenv').config();
+if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SEED !== '1') {
+  console.error('⛔ seed bloccato in production (imposta ALLOW_SEED=1 per forzarlo)');
+  process.exit(1);
+}
 const bcrypt = require('bcrypt');
 const { sequelize } = require('../src/config/database');
 const { Area, Sensor, Drone, FireEvent, User, WeatherData } = require('../src/models');
 const ForestData = require('../src/models/forestModel');
 
 async function seed() {
-  if (process.env.NODE_ENV === 'production' && !process.env.ALLOW_SEED) {
-    console.error('⛔ seed bloccato in production (imposta ALLOW_SEED=1 per forzarlo)');
-    process.exit(1);
-  }
   console.log(`Seeding database (dialect=${process.env.DB_DIALECT || 'sqlite'})...`);
   await sequelize.sync({ force: true });
 

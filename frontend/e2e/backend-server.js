@@ -19,12 +19,13 @@ mkdirSync(tmpDir, { recursive: true });
 const env = {
   ...process.env,
   JWT_SECRET: process.env.JWT_SECRET || 'e2e-secret',
-  DB_DIALECT: process.env.DB_DIALECT || 'sqlite',
-  DB_STORAGE: process.env.DB_STORAGE || path.join(tmpDir, 'e2e.sqlite'),
-  NODE_ENV: process.env.NODE_ENV || 'development',
+  DATABASE_URL: '',
+  DB_DIALECT: 'sqlite',
+  DB_STORAGE: path.join(tmpDir, 'e2e.sqlite'),
+  NODE_ENV: 'development',
   PORT: process.env.PORT || '3001',
   // Esplicitamente vuoto: niente broker MQTT nei test.
-  MQTT_BROKER_URL: process.env.MQTT_BROKER_URL || '',
+  MQTT_BROKER_URL: '',
 };
 
 function runNode(args) {
