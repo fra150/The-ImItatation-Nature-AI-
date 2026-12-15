@@ -1,3 +1,5 @@
+import { RefreshCw } from 'lucide-react';
+import './overview/overview.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { errorMessage, fmtDateTime } from './format';
@@ -100,24 +102,20 @@ export default function OverviewPage() {
   const fleet = Array.isArray(summary?.drones?.items) ? summary.drones.items : drones;
 
   return (
-    <div className="ops-page">
+    <div className="ops-page ov-page">
       <div className="ops-page-head">
         <div>
           <h1 className="ops-title">Situazione operativa</h1>
-          <p className="ops-subtitle">Panoramica di incendi, flotta e allerte in tempo reale.</p>
+          <p className="ops-subtitle" aria-live="polite">Ultimo aggiornamento · {updatedAt ? fmtDateTime(updatedAt) : '—'}</p>
         </div>
         <div className="ops-actions">
-          <span className="ops-help" aria-live="polite">
-            Ultimo aggiornamento: {updatedAt ? fmtDateTime(updatedAt) : '—'}
-            {refreshing ? ' · aggiornamento in corso…' : ''}
-          </span>
           <button
             type="button"
             className="ops-btn ops-btn-primary"
             onClick={() => load()}
             disabled={refreshing || initialLoading}
           >
-            Aggiorna
+            <RefreshCw size={16} aria-hidden /> {refreshing ? "Aggiornamento…" : "Aggiorna"}
           </button>
         </div>
       </div>
@@ -145,13 +143,13 @@ export default function OverviewPage() {
         <>
           {summary ? <KpiGrid summary={summary} /> : null}
 
-          {summary ? <AlertsCard alerts={alerts} /> : null}
-
-          <div className="ops-split">
-            <ActiveIncidentsCard incidents={activeIncidents} error={errors.incidents} />
-            <FleetStatusCard drones={fleet} error={errors.drones} />
+          <div className="ov-layout">
+            <div className="ov-stack">
+              {summary && <AlertsCard alerts={alerts} />}
+              <ActiveIncidentsCard incidents={activeIncidents} error={errors.incidents} />
+            </div>
+            <FleetStatusCard drones={fleet} error={errors.drones} summary={summary?.drones} />
           </div>
-
           <QuickActions />
         </>
       )}

@@ -1,3 +1,4 @@
+import Brand from './components/Brand';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './auth';
 import Login from './pages/Login';
@@ -18,9 +19,7 @@ export default function App() {
   // redirect a /login prima che il restore sia concluso.
   if (initializing) {
     return (
-      <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>
-        Caricamento sessione…
-      </div>
+      <div className="na-boot" role="status"><Brand /><span>Caricamento sessione…</span></div>
     );
   }
 

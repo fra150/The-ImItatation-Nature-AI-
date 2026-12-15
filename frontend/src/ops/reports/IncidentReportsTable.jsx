@@ -36,23 +36,23 @@ export default function IncidentReportsTable({ items }) {
 
             return (
               <tr key={id ?? `incident-${index}`}>
-                <td>{id !== null && id !== undefined ? `#${id}` : '—'}</td>
-                <td>
+                <td data-label="Incidente">{id !== null && id !== undefined ? `#${id}` : '—'}</td>
+                <td data-label="Luogo">
                   <div>{item?.location || '—'}</div>
                   <div className="ops-help">{locationMeta || '—'}</div>
                 </td>
-                <td>
+                <td data-label="Stato">
                   <span className={`ops-badge ${badgeClass(item?.status)}`}>
                     {FIRE_STATUS_LABEL[item?.status] || item?.status || '—'}
                   </span>
                 </td>
-                <td>
+                <td data-label="Severità">
                   <span className={`ops-badge ${badgeClass(item?.severity)}`}>
                     {SEVERITY_LABEL[item?.severity] || item?.severity || '—'}
                   </span>
                 </td>
-                <td>{missionCountText(item?.missionCount)}</td>
-                <td>
+                <td data-label="Missioni">{missionCountText(item?.missionCount)}</td>
+                <td data-label="Report">
                   {id !== null && id !== undefined ? (
                     <Link to={`/ops/reports/incidents/${id}`}>Apri report</Link>
                   ) : (

@@ -1,3 +1,4 @@
+import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
@@ -114,7 +115,6 @@ function UserFormModal({ user, onClose, onSaved }) {
               onChange={(event) => update('username', event.target.value)}
               maxLength={20}
               autoComplete="username"
-              autoFocus
             />
           </Field>
 
@@ -264,7 +264,7 @@ export default function UsersPanel({ canMutate = false, refreshKey = 0 }) {
         </div>
         <div className="ops-actions">
           <button type="button" className="ops-btn ops-btn-ghost" onClick={reload} disabled={loading}>
-            Aggiorna
+            <RefreshCw size={15}/> Aggiorna
           </button>
           {canMutate ? (
             <button
@@ -272,7 +272,7 @@ export default function UsersPanel({ canMutate = false, refreshKey = 0 }) {
               className="ops-btn ops-btn-primary"
               onClick={() => setModal({ user: null })}
             >
-              Nuovo utente
+              <Plus size={16}/> Nuovo utente
             </button>
           ) : null}
         </div>
@@ -319,30 +319,30 @@ export default function UsersPanel({ canMutate = false, refreshKey = 0 }) {
                 const isSelf = String(currentUser?.id) === String(user.id);
                 return (
                   <tr key={user.id}>
-                    <td>
+                    <td data-label="Utente">
                       <strong>{user.username || '—'}</strong>
                       {isSelf ? <span className="ops-badge is-muted ops-res-self">tu</span> : null}
                       <div className="ops-help">ID {user.id}</div>
                     </td>
-                    <td>
+                    <td data-label="Ruolo">
                       <span className="ops-badge">{ROLE_LABEL[user.role] || user.role || '—'}</span>
                     </td>
                     {canMutate ? (
-                      <td>
+                      <td data-label="Azioni">
                         <div className="ops-res-row-actions">
                           <button
                             type="button"
                             className="ops-btn ops-btn-ghost"
                             onClick={() => setModal({ user })}
                           >
-                            Modifica
+                            <Pencil size={14}/> Modifica
                           </button>
                           <button
                             type="button"
                             className="ops-btn ops-btn-danger"
                             onClick={() => setDeleting(user)}
                           >
-                            Elimina
+                            <Trash2 size={14}/> Elimina
                           </button>
                         </div>
                       </td>

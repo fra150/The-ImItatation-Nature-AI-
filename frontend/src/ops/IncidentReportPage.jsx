@@ -1,3 +1,4 @@
+import { Printer } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
@@ -78,7 +79,7 @@ export default function IncidentReportPage() {
             onClick={() => window.print()}
             disabled={!reportReady}
           >
-            Stampa
+            <Printer size={16} aria-hidden="true" /> Stampa
           </button>
         </div>
       </div>

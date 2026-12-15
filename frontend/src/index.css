@@ -130,3 +130,9 @@ button { font: inherit; cursor: pointer; }
   .dh-field select { width: 100%; }
   .dh-chart-latest { font-size: 16px; }
 }
+
+.na-boot {
+  display: grid; place-content: center; justify-items: center; gap: 16px;
+  min-height: 100dvh; background: #f3f7f5; color: #536d64;
+  font: 14px 'Inter Variable', system-ui, sans-serif;
+}

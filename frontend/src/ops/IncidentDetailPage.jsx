@@ -1,3 +1,4 @@
+import { ArrowLeft, Flame, Printer, RefreshCw, Drone, ClipboardList, MapPinned, History } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
@@ -26,7 +27,7 @@ function isNotFound(message) {
 function BackLink() {
   return (
     <Link className="incident-back" to="/ops/incidents">
-      ← Torna agli incidenti
+      <ArrowLeft size={16} aria-hidden="true" /> Torna agli incidenti
     </Link>
   );
 }
@@ -94,7 +95,7 @@ export default function IncidentDetailPage() {
 
   if (!dataMatchesRoute && (loading || (!error && !notFound))) {
     return (
-      <div className="ops-page">
+      <div className="ops-page incident-detail">
         <BackLink />
         <div className="ops-loading">Caricamento incidente…</div>
       </div>
@@ -103,7 +104,7 @@ export default function IncidentDetailPage() {
 
   if (!dataMatchesRoute && notFound) {
     return (
-      <div className="ops-page">
+      <div className="ops-page incident-detail">
         <BackLink />
         <div className="ops-empty">
           <h1 className="ops-title">Incidente non trovato</h1>
@@ -118,7 +119,7 @@ export default function IncidentDetailPage() {
 
   if (!dataMatchesRoute) {
     return (
-      <div className="ops-page">
+      <div className="ops-page incident-detail">
         <BackLink />
         <div className="ops-error" role="alert">
           Impossibile caricare l&apos;incidente: {error || 'errore sconosciuto'}{' '}
@@ -139,11 +140,11 @@ export default function IncidentDetailPage() {
     : missions.length;
 
   return (
-    <div className="ops-page">
+    <div className="ops-page incident-detail">
       <div className="ops-page-head">
         <div>
           <BackLink />
-          <h1 className="ops-title">🔥 {incident.location || `Incidente #${incident.id}`}</h1>
+          <h1 className="ops-title"><Flame size={24} aria-hidden="true" /> {incident.location || `Incidente #${incident.id}`}</h1>
           <p className="ops-subtitle">
             {areaName} · {coordsText(incident.latitude, incident.longitude)}
           </p>
@@ -164,7 +165,7 @@ export default function IncidentDetailPage() {
         </div>
         <div className="ops-actions">
           <button type="button" className="ops-btn ops-btn-ghost" onClick={load} disabled={loading}>
-            {loading ? 'Aggiornamento…' : 'Aggiorna'}
+            <RefreshCw size={16} aria-hidden="true" /> {loading ? 'Aggiornamento…' : 'Aggiorna'}
           </button>
           <Link
             className="ops-btn"
@@ -172,7 +173,7 @@ export default function IncidentDetailPage() {
             target="_blank"
             rel="noreferrer"
           >
-            🖨 Stampa report
+            <Printer size={16} aria-hidden="true" /> Stampa report
           </Link>
         </div>
       </div>
@@ -186,7 +187,7 @@ export default function IncidentDetailPage() {
 
       <div className="ops-card">
         <div className="ops-card-head">
-          <h2>Scheda incidente</h2>
+          <h2 className="case-heading"><ClipboardList size={18} aria-hidden="true" /> Scheda incidente</h2>
           <span className="ops-help">ID #{incident.id}</span>
         </div>
         <div className="incident-meta-grid">
@@ -206,7 +207,7 @@ export default function IncidentDetailPage() {
           <div className="incident-meta-item">
             <span className="ops-label">Area</span>
             <strong>{areaName}</strong>
-            {area.riskLevel && <span className="ops-help">Rischio {SEVERITY_LABEL[area.riskLevel] || area.riskLevel}</span>}
+            {area.riskLevel && <span className="ops-help">Rischio {{ low: 'basso', medium: 'medio', high: 'alto' }[area.riskLevel] || area.riskLevel}</span>}
           </div>
           <div className="incident-meta-item">
             <span className="ops-label">Coordinate</span>
@@ -230,10 +231,10 @@ export default function IncidentDetailPage() {
         <div className="ops-grid">
           <section className="ops-card">
             <div className="ops-card-head">
-              <h2>Mappa intervento</h2>
+              <h2 className="case-heading"><MapPinned size={18} aria-hidden="true" /> Mappa intervento</h2>
               <div className="incident-map-legend">
-                <span>🔥 incendio</span>
-                <span>🚁 drone assegnato</span>
+                <span><Flame size={16} aria-hidden="true" /> incendio</span>
+                <span><Drone size={16} aria-hidden="true" /> drone assegnato</span>
               </div>
             </div>
             <IncidentMiniMap key={incident.id} incident={incident} drones={assignedDrones} />
@@ -247,7 +248,7 @@ export default function IncidentDetailPage() {
 
           <section className="ops-card">
             <div className="ops-card-head">
-              <h2>Timeline eventi</h2>
+              <h2 className="case-heading"><History size={18} aria-hidden="true" /> Timeline eventi</h2>
               <span className="ops-badge is-muted">{timeline.length}</span>
             </div>
             <IncidentTimeline items={timeline} />
@@ -259,7 +260,7 @@ export default function IncidentDetailPage() {
 
       <section className="ops-card">
         <div className="ops-card-head">
-          <h2>Droni assegnati</h2>
+          <h2 className="case-heading"><Drone size={18} aria-hidden="true" /> Droni assegnati</h2>
           <div className="ops-actions">
             {missionCount > 0 && <span className="ops-badge is-muted">{missionCount} missioni</span>}
             <span className="ops-badge is-muted">{assignedDrones.length}</span>

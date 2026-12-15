@@ -4,7 +4,7 @@
 
 .fleet-back {
   align-self: flex-start;
-  color: var(--accent-2);
+  color: var(--accent);
   font-size: 12.5px;
   text-decoration: none;
 }
@@ -23,19 +23,19 @@
   font-size: 13px;
 }
 .fleet-notice.is-ok {
-  border-color: #166534;
-  background: rgba(22, 101, 52, 0.18);
-  color: #bbf7d0;
+  color: var(--ops-ok);
+  background: var(--ops-ok-soft);
+  border-color: currentColor;
 }
 .fleet-notice.is-warn {
-  border-color: #92400e;
-  background: rgba(146, 64, 14, 0.18);
-  color: #fde68a;
+  color: var(--ops-warn);
+  background: var(--ops-warn-soft);
+  border-color: currentColor;
 }
 .fleet-notice.is-error {
-  border-color: #7f1d1d;
-  background: rgba(127, 29, 29, 0.18);
-  color: #fecaca;
+  color: var(--ops-danger);
+  background: var(--ops-danger-soft);
+  border-color: currentColor;
 }
 .fleet-notice-close {
   padding: 0 2px;
@@ -54,25 +54,25 @@
 /* --- Card flotta --- */
 .fleet-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 326px), 1fr));
   gap: 14px;
 }
-.fleet-card { gap: 10px; }
+.ops-drone-card.fleet-card { gap: 15px; padding: 18px; min-width: 0; }
 .fleet-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
-.fleet-card-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fleet-card-id { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .fleet-card-title {
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   overflow-wrap: anywhere;
   text-decoration: none;
 }
-.fleet-card-title:hover { color: var(--accent-2); }
+.fleet-card-title:hover { color: var(--accent); }
 .fleet-card-sub { color: var(--muted); font-size: 12px; }
 .fleet-card-tags,
 .fleet-detail-tags {
@@ -85,14 +85,14 @@
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 2px;
-  border-top: 1px dashed var(--border);
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 12px;
 }
 .fleet-card-meta strong { color: var(--text); font-weight: 600; }
 .fleet-card-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
-.fleet-card-actions .ops-btn { padding: 6px 10px; font-size: 12.5px; }
+.fleet-card-actions .ops-btn { padding: 8px; font-size: 12.5px; }
 
 /* --- Barre e statistiche --- */
 .fleet-meter { display: flex; flex-direction: column; gap: 4px; }
@@ -105,12 +105,12 @@
 }
 .fleet-meter-label { color: var(--muted); }
 .fleet-meter-value { font-size: 12.5px; }
-.fleet-meter .ops-battery { height: 7px; }
+.fleet-meter .ops-battery { height: 6px; background: #e7eeeb; }
 .fleet-meter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
 .fleet-stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
   gap: 10px;
 }
 .fleet-stat {
@@ -118,14 +118,14 @@
   flex-direction: column;
   gap: 3px;
   min-width: 0;
-  padding: 9px 11px;
+  padding: 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel-2);
 }
 .fleet-stat-label {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.045em;
   text-transform: uppercase;
 }
@@ -145,12 +145,12 @@
 }
 .fleet-info-label {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.045em;
   text-transform: uppercase;
 }
 .fleet-info-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
-.fleet-info-block a:not(.ops-btn) { color: var(--accent-2); text-decoration: none; }
+.fleet-info-block a:not(.ops-btn) { color: var(--accent); text-decoration: none; }
 .fleet-info-block a:not(.ops-btn):hover { text-decoration: underline; }
 
 .fleet-command-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -182,3 +182,58 @@
   .fleet-filters .fleet-search,
   .fleet-filters .ops-field { flex-basis: 100%; min-width: 100%; }
 }
+
+.fleet-back, .fleet-meter-label, .fleet-zone, .ops-card-head .flight-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.fleet-back, .ops-card-head .flight-heading svg { color: var(--accent); }
+.fleet-back { min-height: 32px; font-size: 14px; font-weight: 600; }
+.fleet-page .fleet-card-grid { align-items: stretch; gap: 18px; }
+.fleet-emblem {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  background: #e7f5ef;
+  color: var(--accent);
+  border-radius: 12px;
+}
+.fleet-card .fleet-card-title { color: var(--text); letter-spacing: -.025em; }
+.fleet-card .fleet-card-title:hover { color: var(--accent); }
+.fleet-card .fleet-card-actions .ops-btn { min-height: 36px; gap: 5px; text-decoration: none; }
+.fleet-card .fleet-card-actions .ops-btn-ghost {
+  margin-right: auto;
+  background: #e9f5ef;
+  border-color: transparent;
+  color: var(--accent);
+}
+.fleet-card .fleet-card-actions .ops-btn-ghost:hover { background: #d3eee2; }
+.fleet-card .fleet-card-actions .ops-btn-danger { color: var(--ops-danger); background: white; border-color: #efcfcd; }
+.fleet-card .fleet-card-actions .ops-btn-danger:hover { background: var(--ops-danger-soft); }
+.fleet-card-tags { gap: 12px; }
+.fleet-zone { overflow-wrap: anywhere; color: var(--muted); font-size: 13px; gap: 4px; }
+.fleet-zone svg { flex: none; }
+.fleet-meter-row { align-items: center; font-size: 13px; }
+.fleet-meter-value, .fleet-stat-value { font-variant-numeric: tabular-nums; }
+.fleet-meter .ops-battery.is-ok > span { background: #118465; }
+.fleet-stat-value:not(.is-small) { font-size: 18px; letter-spacing: -.025em; }
+.fleet-info-block, .fleet-confirm-body { overflow-wrap: anywhere; }
+.fleet-notice-close { min-width: 30px; min-height: 30px; }
+.fleet-modal-actions { border-top: 1px solid var(--border); }
+@media (max-width: 540px) {
+  .fleet-card .fleet-card-actions .ops-btn,
+  .fleet-modal-actions .ops-btn, .fleet-command-actions .ops-btn { flex: 1 1 auto; min-height: 42px; }
+  .fleet-card-head { flex-wrap: wrap; }
+  .fleet-card-id { min-width: min(112px, 100%); }
+  .fleet-card-meta { flex-wrap: wrap; }
+  .fleet-stat { padding: 10px; }
+  .fleet-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-drone-card.fleet-card { padding: 14px; }
+}
+.fleet-form-modal .ops-card-head { flex-wrap: nowrap; align-items: flex-start; }
+.fleet-form-modal .ops-card-head .ops-btn { min-width: 40px; min-height: 40px; padding: 0; }
+.fleet-form-modal .ops-help { line-height: 1.5; margin: 4px 0 0; }
+.fleet-form-modal .fleet-modal-actions { margin-top: 18px; }

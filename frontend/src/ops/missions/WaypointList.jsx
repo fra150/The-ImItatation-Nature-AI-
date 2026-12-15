@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { coordsText, fmtNumber } from '../format';
 
 function altitudeText(value) {
@@ -91,7 +92,7 @@ export default function WaypointEditor({ waypoints = [], onChange, readOnly = fa
                 title="Sposta su"
                 aria-label={`Sposta waypoint ${index + 1} su`}
               >
-                ↑
+                <ArrowUp size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -101,7 +102,7 @@ export default function WaypointEditor({ waypoints = [], onChange, readOnly = fa
                 title="Sposta giù"
                 aria-label={`Sposta waypoint ${index + 1} giù`}
               >
-                ↓
+                <ArrowDown size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -110,7 +111,7 @@ export default function WaypointEditor({ waypoints = [], onChange, readOnly = fa
                 title="Rimuovi waypoint"
                 aria-label={`Rimuovi waypoint ${index + 1}`}
               >
-                ✕
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
           )}

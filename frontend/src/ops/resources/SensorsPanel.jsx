@@ -1,3 +1,4 @@
+import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { errorMessage } from '../format';
@@ -186,7 +187,6 @@ function SensorFormModal({ sensor, areas, onClose, onSaved }) {
                 value={form.name}
                 onChange={(event) => update('name', event.target.value)}
                 maxLength={255}
-                autoFocus
               />
             </Field>
 
@@ -457,7 +457,7 @@ export default function SensorsPanel({ canMutate = false, refreshKey = 0 }) {
         </div>
         <div className="ops-actions">
           <button type="button" className="ops-btn ops-btn-ghost" onClick={reload} disabled={loading}>
-            Aggiorna
+            <RefreshCw size={15}/> Aggiorna
           </button>
           {canMutate ? (
             <button
@@ -465,7 +465,7 @@ export default function SensorsPanel({ canMutate = false, refreshKey = 0 }) {
               className="ops-btn ops-btn-primary"
               onClick={() => setModal({ sensor: null })}
             >
-              Nuovo sensore
+              <Plus size={16}/> Nuovo sensore
             </button>
           ) : null}
         </div>
@@ -513,36 +513,36 @@ export default function SensorsPanel({ canMutate = false, refreshKey = 0 }) {
             <tbody>
               {sensors.map((sensor) => (
                 <tr key={sensor.id}>
-                  <td>
+                  <td data-label="Nome">
                     <strong>{sensor.name || '—'}</strong>
                     {sensor.serialNumber ? (
                       <div className="ops-help">S/N {sensor.serialNumber}</div>
                     ) : null}
                   </td>
-                  <td>{SENSOR_TYPE_LABEL[sensor.type] || sensor.type || '—'}</td>
-                  <td>
+                  <td data-label="Tipo">{SENSOR_TYPE_LABEL[sensor.type] || sensor.type || '—'}</td>
+                  <td data-label="Stato">
                     <span className={`ops-badge ${sensorStatusClass(sensor.status)}`}>
                       {SENSOR_STATUS_LABEL[sensor.status] || sensor.status || '—'}
                     </span>
                   </td>
-                  <td>{sensorAreaName(sensor, areas)}</td>
-                  <td className="ops-res-nowrap">{recordCoordsText(sensor)}</td>
+                  <td data-label="Area">{sensorAreaName(sensor, areas)}</td>
+                  <td data-label="Coordinate" className="ops-res-nowrap">{recordCoordsText(sensor)}</td>
                   {canMutate ? (
-                    <td>
+                    <td data-label="Azioni">
                       <div className="ops-res-row-actions">
                         <button
                           type="button"
                           className="ops-btn ops-btn-ghost"
                           onClick={() => setModal({ sensor })}
                         >
-                          Modifica
+                          <Pencil size={14}/> Modifica
                         </button>
                         <button
                           type="button"
                           className="ops-btn ops-btn-danger"
                           onClick={() => setDeleting(sensor)}
                         >
-                          Elimina
+                          <Trash2 size={14}/> Elimina
                         </button>
                       </div>
                     </td>

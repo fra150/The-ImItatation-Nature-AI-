@@ -1,3 +1,4 @@
+import { ScrollText, Flame, Route } from 'lucide-react';
 import { fmtNumber } from '../format';
 
 function countText(value) {
@@ -25,8 +26,9 @@ export default function ReportSummary({
   else if (missionsLoading) missionsNote = 'Caricamento in corso…';
 
   return (
-    <div className="ops-grid ops-grid-3">
+    <div className="ops-grid report-stats">
       <div className="ops-kpi">
+        <ScrollText size={21} aria-hidden="true" />
         <span className="ops-kpi-value">
           {auditRestricted ? '—' : countText(auditCount)}
         </span>
@@ -34,6 +36,7 @@ export default function ReportSummary({
         <span className="ops-report-note">{auditNote}</span>
       </div>
       <div className="ops-kpi">
+        <Flame size={21} aria-hidden="true" />
         <span className="ops-kpi-value">{countText(incidentsCount)}</span>
         <span className="ops-kpi-label">Incendi</span>
         <span className="ops-report-note">
@@ -41,6 +44,7 @@ export default function ReportSummary({
         </span>
       </div>
       <div className="ops-kpi">
+        <Route size={21} aria-hidden="true" />
         <span className="ops-kpi-value">{countText(missionsCount)}</span>
         <span className="ops-kpi-label">Missioni</span>
         <span className="ops-report-note">{missionsNote}</span>

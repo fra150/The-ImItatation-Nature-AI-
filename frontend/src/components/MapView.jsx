@@ -3,10 +3,7 @@ import { ChevronDown, Crosshair, Layers, MapPin, Maximize, Minimize, Minus, Plus
 import L from 'leaflet';
 import { areaCoords, droneCoords, parseCoords } from '../ops/incidents/geo';
 import { SEVERITY_LABEL, FIRE_STATUS_LABEL, DRONE_STATUS_LABEL } from '../ops/format';
-import etna from '../assets/etna.webp';
-import aspromonte from '../assets/aspromonte.webp';
-import gennargentu from '../assets/gennargentu.webp';
-
+import { reliefs } from './reliefs';
 
 // Punto di destinazione dato un punto di partenza, una rotta (gradi) e una
 // distanza (metri) — formula sferica standard, usata per disegnare la freccia
@@ -23,15 +20,6 @@ function destinationPoint(lat, lng, bearingDeg, distanceMeters) {
   return [(φ2 * 180) / Math.PI, (λ2 * 180) / Math.PI];
 }
 
-// Dati altimetrici Mapzen / Copernicus, renderizzati in Web Mercator.
-const reliefs = [
-  { image:etna, bounds:[[37.57941251343839,14.677734375],[37.92686760148134,15.380859375]],
-    labels:[[37.7982,15.0289,'Piano Provenzana'],[37.7006,14.9984,'Rifugio Sapienza'],
-      [37.736,15.062,'Valle del Bove'],[37.785,14.918,'Parco dell’Etna'],[37.693,15.105,'Zafferana Etnea'],
-      [37.788,14.834,'Bronte'],[37.843,15.14,'Linguaglossa']] },
-  { image:gennargentu, bounds:[[39.842286020743394,9.052734375],[40.17887331434696,9.580078125]] },
-  { image:aspromonte, bounds:[[37.99616267972812,15.64453125],[38.34165619279593,16.171875]] },
-];
 const layers = { fires:'Incendi', drones:'Droni', sensors:'Sensori', areas:'Aree', archive:'Estinti' };
 const shapes = {
   fires: '<path fill="currentColor" stroke="none" d="M12 1C13 8 4 9 4 15a8 8 0 0 0 16 0c0-3-1-6-4-9 1 4-1 5-1 5 0-5-1-7-3-10Zm0 11c0 3 3 4 3 6a3 3 0 1 1-6 0c0-2 2-3 3-6Z"/>',

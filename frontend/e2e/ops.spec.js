@@ -37,12 +37,13 @@ test.describe('Console operativa /ops (tour admin)', () => {
     // 3. /ops/incidents/:id — id ricavato dalla prima riga reale.
     const firstRowLink = page.locator('table.ops-table tbody tr').first().getByRole('link').first();
     await expect(firstRowLink).toBeVisible();
+    const location = await firstRowLink.locator('strong').innerText();
     const incidentHref = await hrefOf(firstRowLink);
     expect(incidentHref).toMatch(/\/ops\/incidents\/\d+$/);
 
     await page.goto(incidentHref);
     await expect(page).toHaveURL(/\/ops\/incidents\/\d+$/);
-    await expect(page.locator('h1.ops-title')).toContainText('🔥');
+    await expect(page.locator('h1.ops-title')).toContainText(location);
     await expect(page.getByRole('heading', { name: 'Scheda incidente' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Mappa intervento' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Timeline eventi' })).toBeVisible();

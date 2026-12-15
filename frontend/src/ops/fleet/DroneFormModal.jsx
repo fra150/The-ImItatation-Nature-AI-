@@ -1,3 +1,4 @@
+import { Drone, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import {
   DRONE_STATUS_OPTIONS,
@@ -122,16 +123,19 @@ export default function DroneFormModal({ mode = 'create', drone = null, onClose,
         if (event.target === event.currentTarget && !saving) onClose();
       }}
     >
-      <div className="ops-modal" role="dialog" aria-modal="true" aria-labelledby={fieldId('title')}>
+      <div className="ops-modal fleet-form-modal" role="dialog" aria-modal="true" aria-labelledby={fieldId('title')}>
         <div className="ops-card-head">
           <div>
-            <h2 id={fieldId('title')}>{isEdit ? 'Modifica drone' : 'Aggiungi drone'}</h2>
+            <h2 className="flight-heading" id={fieldId('title')}><Drone size={20} aria-hidden="true" /> {isEdit ? 'Modifica drone' : 'Aggiungi drone'}</h2>
             <p className="ops-help">
               {isEdit
                 ? 'Aggiorna anagrafica, stato e area. La batteria arriva solo dalla telemetria.'
                 : 'Registra un nuovo mezzo nella flotta operativa.'}
             </p>
           </div>
+          <button type="button" className="ops-btn ops-btn-ghost" aria-label="Chiudi modulo" onClick={onClose} disabled={saving}>
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
 
         {error && <div className="ops-error">{error}</div>}
@@ -200,7 +204,7 @@ export default function DroneFormModal({ mode = 'create', drone = null, onClose,
                 ))}
               </select>
               {areasLoading && <span className="ops-help">Caricamento aree…</span>}
-              {!areasLoading && areasError && <span className="ops-help">⚠️ {areasError}</span>}
+              {!areasLoading && areasError && <span className="ops-help"><TriangleAlert size={15} aria-hidden="true" /> {areasError}</span>}
             </label>
 
             <label className="ops-field" htmlFor={fieldId('payload')}>

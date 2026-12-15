@@ -1,3 +1,4 @@
+import { Plus, RefreshCw, Route } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
@@ -139,7 +140,7 @@ export default function MissionsPage() {
     : `${count} missioni · ${missions.length} visualizzate`;
 
   return (
-    <div className="ops-page">
+    <div className="ops-page missions-page">
       <div className="ops-page-head">
         <div>
           <h1 className="ops-title">Missioni</h1>
@@ -148,7 +149,7 @@ export default function MissionsPage() {
         {canWrite && (
           <div className="ops-actions">
             <Link className="ops-btn ops-btn-primary" to="/ops/missions/new">
-              Nuova missione
+              <Plus size={17} aria-hidden="true" /> Nuova missione
             </Link>
           </div>
         )}
@@ -179,7 +180,7 @@ export default function MissionsPage() {
             </select>
           </label>
           <button type="button" className="ops-btn ops-btn-ghost" onClick={refresh} disabled={loading}>
-            {loading ? 'Aggiornamento…' : 'Aggiorna'}
+            <RefreshCw size={15} aria-hidden="true" /> {loading ? 'Aggiornamento…' : 'Aggiorna'}
           </button>
           {droneFilterError && <span className="ops-help">Filtro droni non disponibile: {droneFilterError}</span>}
         </div>
@@ -198,7 +199,7 @@ export default function MissionsPage() {
 
       <div className="ops-card" aria-busy={loading}>
         <div className="ops-card-head">
-          <h2>Elenco missioni</h2>
+          <h2 className="flight-heading"><Route size={19} aria-hidden="true" /> Elenco missioni</h2>
           <span className="ops-badge is-muted">{missions.length} righe</span>
         </div>
 

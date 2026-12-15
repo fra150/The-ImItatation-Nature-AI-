@@ -1,114 +1,42 @@
 import { Link } from 'react-router-dom';
+import { ArrowRight, Clock3, Drone, Flame } from 'lucide-react';
 import { FIRE_STATUS_LABEL, SEVERITY_LABEL, badgeClass, fmtDateTime, timeAgo } from '../format';
 
-const incidentLabel = (incident) =>
-  incident?.location || incident?.areaName || (incident?.id != null ? `Incendio #${incident.id}` : 'Incendio');
-
-const areaLabel = (incident) => incident?.areaName || incident?.area?.name || '—';
-
-const startOf = (incident) => incident?.startTime || incident?.detectedAt;
-
-const assignedDrones = (incident) => (Array.isArray(incident?.assignedDrones) ? incident.assignedDrones : []);
-
-/**
- * Tabella degli incendi non ancora estinti (già filtrati dal genitore).
- * Tutte le celle degradano a "—" quando il backend non invia il campo.
- */
-export default function ActiveIncidentsCard({ incidents = [], error = '' }) {
-  const list = (Array.isArray(incidents) ? incidents : []).filter(Boolean);
-
+export default function ActiveIncidentsCard({ incidents = [], error }) {
   return (
-    <div className="ops-card">
+    <section className="ops-card">
       <div className="ops-card-head">
-        <h2>Incendi attivi</h2>
-        <div className="ops-actions">
-          {list.length > 0 ? <span className="ops-badge is-danger">{list.length}</span> : null}
-          <Link to="/ops/incidents" className="ops-btn ops-btn-ghost">
-            Tutti gli incidenti →
-          </Link>
-        </div>
+        <h2><Flame size={19} aria-hidden />Incendi attivi</h2>
+        <Link to="/ops/incidents" className="ov-link">Tutti gli incidenti <ArrowRight size={15} aria-hidden /></Link>
       </div>
-
-      {error ? (
-        <div className="ops-error" role="alert">
-          {error}
-        </div>
-      ) : null}
-
-      {list.length === 0 ? (
-        error ? null : <div className="ops-empty">Nessun incendio attivo tra gli incidenti recenti.</div>
-      ) : (
-        <div className="ops-table-wrap">
-          <table className="ops-table">
-            <thead>
-              <tr>
-                <th scope="col">Località</th>
-                <th scope="col">Severità</th>
-                <th scope="col">Stato</th>
-                <th scope="col">Area</th>
-                <th scope="col">Droni assegnati</th>
-                <th scope="col">Tempo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((incident, index) => {
-                const drones = assignedDrones(incident);
-                const startedAt = startOf(incident);
-                return (
-                  <tr key={incident.id ?? `incident-${index}`}>
-                    <td>
-                      {incident.id != null ? (
-                        <Link to={`/ops/incidents/${incident.id}`}>{incidentLabel(incident)}</Link>
-                      ) : (
-                        incidentLabel(incident)
-                      )}
-                    </td>
-                    <td>
-                      <span className={`ops-badge ${badgeClass(incident.severity)}`}>
-                        {SEVERITY_LABEL[incident.severity] || incident.severity || '—'}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`ops-badge ${badgeClass(incident.status)}`}>
-                        {FIRE_STATUS_LABEL[incident.status] || incident.status || '—'}
-                      </span>
-                    </td>
-                    <td>{areaLabel(incident)}</td>
-                    <td>
-                      {drones.length === 0 ? (
-                        <span className="ops-help">Nessuno</span>
-                      ) : (
-                        <div className="ops-actions">
-                          {drones.map((drone, droneIndex) => {
-                            const label = drone?.identifier || drone?.model || (drone?.id != null ? `#${drone.id}` : 'Drone');
-                            return drone?.id != null ? (
-                              <Link
-                                key={drone.id}
-                                to={`/ops/fleet/${drone.id}`}
-                                className="ops-badge is-muted"
-                                title={drone.model || label}
-                              >
-                                {label}
-                              </Link>
-                            ) : (
-                              <span key={`drone-${droneIndex}`} className="ops-badge is-muted">
-                                {label}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <span title={fmtDateTime(startedAt)}>{timeAgo(startedAt)}</span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
+      {error && <div className="ops-error" role="alert">{error}</div>}
+      {!error && !incidents.length && <div className="ops-empty">Nessun incendio attivo tra gli incidenti recenti.</div>}
+      <div className="ov-rows">
+        {incidents.map((incident, i) => {
+          const { id, severity, status, assignedDrones } = incident;
+          const area = incident.areaName || incident.area?.name;
+          const name = incident.location || area || `Incendio #${id ?? '—'}`;
+          const start = incident.startTime || incident.detectedAt;
+          return (
+            <article key={id ?? i}>
+              <div className="ov-line">
+                {id == null ? <strong>{name}</strong> : <Link to={`/ops/incidents/${id}`}>{name}</Link>}
+                <span className={`ops-badge ${badgeClass(severity)}`}>{SEVERITY_LABEL[severity] || severity || '—'}</span>
+                <span className={`ops-badge ${badgeClass(status)}`}>{FIRE_STATUS_LABEL[status] || status || '—'}</span>
+              </div>
+              <div className="ov-line ov-note">
+                {area && name !== area && <span>{area}</span>}
+                <span title={fmtDateTime(start)}><Clock3 size={14} aria-hidden />{timeAgo(start)}</span>
+                <span><Drone size={15} aria-hidden />{assignedDrones?.length ? 'Droni' : 'Nessun drone assegnato'}</span>
+                {Array.isArray(assignedDrones) && assignedDrones.map((d, j) => {
+                  const label = d?.identifier || d?.model || `#${d?.id ?? '—'}`;
+                  return d?.id != null ? <Link key={d.id} to={`/ops/fleet/${d.id}`}>{label}</Link> : <span key={j}>{label}</span>;
+                })}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }

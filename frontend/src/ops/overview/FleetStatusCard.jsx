@@ -1,110 +1,81 @@
 import { Link } from 'react-router-dom';
+import { ArrowRight, BatteryMedium, ChevronRight, Drone, Signal } from 'lucide-react';
 import { DRONE_STATUS_LABEL, badgeClass } from '../format';
 
-const droneLabel = (drone) =>
-  drone?.identifier || drone?.model || (drone?.id != null ? `Drone #${drone.id}` : 'Drone');
+const droneLabel = d => d.identifier || d.model || `Drone #${d.id ?? '—'}`;
+const order = { in_use: 0, available: 1, maintenance: 2 };
+const percent = n => n == null || !Number.isFinite(Number(n)) ? '—' : Math.max(0, Math.min(100, Math.round(n))) + '%';
 
-const STATUS_ORDER = { in_use: 0, available: 1, maintenance: 2 };
-
-const isOnline = (drone) => drone?.online === true || drone?.online === 1 || drone?.online === 'true';
-
-const batteryTone = (value) => {
-  if (value == null) return '';
-  if (value < 20) return 'is-danger';
-  if (value < 50) return 'is-warn';
-  return '';
-};
-
-const linkBadge = (value) => {
-  if (value == null) return 'is-muted';
-  if (value < 30) return 'is-danger';
-  if (value < 70) return 'is-warn';
-  return 'is-ok';
-};
-
-/**
- * Stato sintetico di ogni drone della flotta: batteria, qualità del link e
- * collegamento al dettaglio. L'elenco arriva da `GET /drones` (la summary
- * espone solo i totali) e viene riordinato mettendo in testa i droni in missione.
- */
-export default function FleetStatusCard({ drones = [], error = '' }) {
-  const list = (Array.isArray(drones) ? drones : []).filter(Boolean);
-  const sorted = [...list].sort((a, b) => {
-    const byStatus = (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9);
-    if (byStatus !== 0) return byStatus;
-    return droneLabel(a).localeCompare(droneLabel(b), 'it');
+function FleetChart({ list, summary }) {
+  const groups = [
+    ['available', 'Disponibili', '#138466'],
+    ['in_use', 'In missione', '#477fc6'],
+    ['maintenance', 'Manutenzione', '#e3a034'],
+    ['other', 'Altro', '#738680'],
+  ];
+  const counts = list.reduce((totals, drone) => {
+    const key = Object.hasOwn(order, drone.status) ? drone.status : 'other';
+    totals[key] = (totals[key] || 0) + 1;
+    return totals;
+  }, {});
+  const slices = groups.filter(([key]) => key !== 'other' || counts.other);
+  let edge = 0;
+  const gradient = slices.map(([key, , color]) => {
+    const start = edge;
+    edge += 100 * (counts[key] || 0) / list.length;
+    return `${color} ${start}% ${edge}%`;
   });
-
   return (
-    <div className="ops-card">
-      <div className="ops-card-head">
-        <h2>Stato flotta</h2>
-        <div className="ops-actions">
-          <span className="ops-badge is-muted">{list.length}</span>
-          <Link to="/ops/fleet" className="ops-btn ops-btn-ghost">
-            Flotta completa →
-          </Link>
-        </div>
+    <div className="ov-chart">
+      <div className="ov-ring" style={{ background: `conic-gradient(${gradient.join(',')})` }}>
+        <div><strong>{list.length}</strong>Droni</div>
       </div>
-
-      {error ? (
-        <div className="ops-error" role="alert">
-          {error}
-        </div>
-      ) : null}
-
-      {sorted.length === 0 ? (
-        error ? null : <div className="ops-empty">Nessun drone registrato.</div>
-      ) : (
-        <div className="ops-list">
-          {sorted.map((drone, index) => {
-            const battery = drone.batteryLevel == null ? null : Number(drone.batteryLevel);
-            const batteryValue = Number.isFinite(battery) ? Math.max(0, Math.min(100, battery)) : null;
-            const link = drone.linkQuality == null ? null : Number(drone.linkQuality);
-            const linkValue = Number.isFinite(link) ? Math.round(link) : null;
-            const batteryPercent = batteryValue == null ? null : Math.round(batteryValue);
-            const online = isOnline(drone);
-            const onlineKnown = drone.online !== null && drone.online !== undefined;
-            const detailTo = drone.id != null ? `/ops/fleet/${drone.id}` : '/ops/fleet';
-
-            return (
-              <div className="ops-list-item" key={drone.id ?? `drone-${index}`}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: '1 1 auto' }}>
-                  <div className="ops-actions">
-                    <strong>{droneLabel(drone)}</strong>
-                    <span className={`ops-badge ${badgeClass(drone.status)}`}>
-                      {DRONE_STATUS_LABEL[drone.status] || drone.status || '—'}
-                    </span>
-                    <span className={`ops-badge ${onlineKnown ? (online ? 'is-ok' : 'is-danger') : 'is-muted'}`}>
-                      {onlineKnown ? (online ? 'Online' : 'Offline') : 'Stato n/d'}
-                    </span>
-                  </div>
-
-                  {drone.model ? <span className="ops-help">{drone.model}</span> : null}
-
-                  <div
-                    className={`ops-battery ${batteryTone(batteryValue)}`.trim()}
-                    title={batteryPercent == null ? 'Batteria non disponibile' : `Batteria ${batteryPercent}%`}
-                  >
-                    <span style={{ width: `${batteryValue ?? 0}%` }} />
-                  </div>
-
-                  <div className="ops-actions">
-                    <span className="ops-help">Batteria {batteryPercent == null ? '—' : `${batteryPercent}%`}</span>
-                    <span className={`ops-badge ${linkBadge(linkValue)}`}>
-                      Link {linkValue == null ? '—' : `${linkValue}%`}
-                    </span>
-                  </div>
-                </div>
-
-                <Link to={detailTo} className="ops-btn ops-btn-ghost">
-                  Dettaglio
-                </Link>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <div className="ov-legend">
+        {slices.map(([key, label, color]) => (
+          <span key={key}><i style={{ background: color }} />{label}<b>{counts[key] || 0}</b></span>
+        ))}
+        <span><BatteryMedium size={16} aria-hidden />Batterie basse<b>{summary?.lowBattery ?? '—'}</b></span>
+      </div>
     </div>
+  );
+}
+
+export default function FleetStatusCard({ drones = [], error, summary }) {
+  const list = drones.filter(Boolean).sort((a, b) =>
+    (order[a.status] ?? 9) - (order[b.status] ?? 9) || droneLabel(a).localeCompare(droneLabel(b), 'it'));
+  return (
+    <section className="ops-card">
+      <div className="ops-card-head">
+        <h2><Drone size={20} aria-hidden />Stato flotta</h2>
+        <Link to="/ops/fleet" className="ov-link">Flotta completa <ArrowRight size={15} aria-hidden /></Link>
+      </div>
+      {error && <div className="ops-error" role="alert">{error}</div>}
+      {!error && !list.length && <div className="ops-empty">Nessun drone registrato.</div>}
+      {list.length > 0 && <FleetChart list={list} summary={summary} />}
+      <div className="ov-rows">
+        {list.map((d, i) => {
+          const online = [true, 1, 'true'].includes(d.online);
+          return (
+            <Link key={d.id ?? i} className="ov-drone" to={d.id == null ? '/ops/fleet' : `/ops/fleet/${d.id}`}>
+              <div>
+                <div className="ov-line">
+                  <strong>{droneLabel(d)}</strong>
+                  <span className={`ops-badge ${badgeClass(d.status)}`}>{DRONE_STATUS_LABEL[d.status] ?? d.status ?? '—'}</span>
+                </div>
+                <div className="ov-line ov-note">
+                  {d.identifier && d.model && <span>{d.model}</span>}
+                  <span>{d.online == null ? 'Stato n/d' : online ? 'Online' : 'Offline'}</span>
+                  <span className={d.batteryLevel != null && d.batteryLevel < 20 ? 'ov-low' : ''}>
+                    <BatteryMedium size={17} aria-label="Batteria" />{percent(d.batteryLevel)}
+                  </span>
+                  <span><Signal size={15} aria-label="Segnale" />{percent(d.linkQuality)}</span>
+                </div>
+              </div>
+              <ChevronRight size={17} aria-hidden />
+            </Link>
+          );
+        })}
+      </div>
+    </section>
   );
 }

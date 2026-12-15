@@ -1,3 +1,4 @@
+import { ArrowUpRight, BellRing } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { SEVERITY_LABEL, badgeClass, fmtDateTime, timeAgo } from '../format';
 
@@ -39,14 +40,14 @@ export default function AlertsCard({ alerts = [] }) {
   return (
     <div className="ops-card">
       <div className="ops-card-head">
-        <h2>Allerte</h2>
+        <h2><BellRing size={18} aria-hidden />Allerte</h2>
         <span className={`ops-badge ${list.length === 0 ? 'is-muted' : hasHigh ? 'is-danger' : 'is-warn'}`}>
           {list.length}
         </span>
       </div>
 
       {list.length === 0 ? (
-        <div className="ops-empty">Nessuna allerta attiva. La situazione è sotto controllo.</div>
+        <div className="ops-empty">Nessuna allerta attiva.</div>
       ) : (
         <div className="ops-list">
           {list.map((alert, index) => {
@@ -70,7 +71,7 @@ export default function AlertsCard({ alerts = [] }) {
                   <div className="ops-actions">
                     {targets.map((target) => (
                       <Link key={target.to} to={target.to} className="ops-badge is-muted" style={{ textDecoration: 'none' }}>
-                        {target.label} →
+                        {target.label} <ArrowUpRight size={13} aria-hidden />
                       </Link>
                     ))}
                   </div>

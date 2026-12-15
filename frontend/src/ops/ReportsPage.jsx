@@ -1,3 +1,4 @@
+import { RefreshCw, ScrollText, Files, FileSpreadsheet, Download, Search, LockKeyhole } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { API_BASE, api } from '../api';
 import { useAuth } from '../auth';
@@ -173,7 +174,7 @@ export default function ReportsPage() {
   const incidentItems = incidents?.items || [];
 
   return (
-    <div className="ops-page">
+    <div className="ops-page report-index">
       <div className="ops-page-head">
         <div>
           <h1 className="ops-title">Report &amp; audit</h1>
@@ -188,7 +189,7 @@ export default function ReportsPage() {
             onClick={reloadAll}
             disabled={refreshing}
           >
-            {refreshing ? 'Aggiornamento…' : 'Aggiorna dati'}
+            <RefreshCw size={16} aria-hidden="true" /> {refreshing ? 'Aggiornamento…' : 'Aggiorna dati'}
           </button>
         </div>
       </div>
@@ -207,19 +208,20 @@ export default function ReportsPage() {
       <section className="ops-card">
         <div className="ops-card-head">
           <div>
-            <h2>Registro audit</h2>
+            <h2 className="case-heading"><ScrollText size={18} aria-hidden="true" /> Registro audit</h2>
             <span className="ops-help">Ultime 100 azioni registrate.</span>
           </div>
           <div className="ops-actions">
             {auditLoading && audit ? <span className="ops-help">Aggiornamento…</span> : null}
             {audit && !auditForbidden ? (
-              <span className="ops-badge is-muted">{`${fmtNumber(audit.count)} voci`}</span>
+              <span className="ops-badge is-muted">{`${fmtNumber(audit.count)} ${audit.count === 1 ? 'voce' : 'voci'}`}</span>
             ) : null}
           </div>
         </div>
 
         {auditForbidden ? (
           <div className="ops-empty ops-report-state">
+            <LockKeyhole size={22} aria-hidden="true" />
             <strong>Accesso riservato agli amministratori</strong>
             <p className="ops-help">
               Il registro audit è consultabile solo con ruolo amministratore.
@@ -257,7 +259,7 @@ export default function ReportsPage() {
                 />
               </label>
               <button type="submit" className="ops-btn ops-btn-primary" disabled={auditLoading}>
-                Aggiorna
+                <Search size={16} aria-hidden="true" /> Aggiorna
               </button>
               {filtersActive ? (
                 <button
@@ -285,11 +287,11 @@ export default function ReportsPage() {
         )}
       </section>
 
-      <div className="ops-grid ops-grid-2">
+      <div className="ops-grid report-archive">
         <section className="ops-card">
           <div className="ops-card-head">
             <div>
-              <h2>Report incidenti</h2>
+              <h2 className="case-heading"><Files size={18} aria-hidden="true" /> Report incidenti</h2>
               <span className="ops-help">Ultimi 20 incidenti registrati.</span>
             </div>
             <div className="ops-actions">
@@ -314,7 +316,7 @@ export default function ReportsPage() {
 
         <section className="ops-card">
           <div className="ops-card-head">
-            <h2>Esportazioni</h2>
+            <h2 className="case-heading"><FileSpreadsheet size={18} aria-hidden="true" /> Esportazioni</h2>
           </div>
           <p className="ops-help">
             Scarica il registro completo degli incendi in formato CSV, compatibile con fogli di
@@ -327,7 +329,7 @@ export default function ReportsPage() {
               target="_blank"
               rel="noreferrer"
             >
-              Scarica CSV incidenti
+              <Download size={16} aria-hidden="true" /> Scarica CSV incidenti
             </a>
           </div>
           <p className="ops-report-note">

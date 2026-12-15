@@ -1,3 +1,4 @@
+import { Download, RefreshCw, Flame, SlidersHorizontal, List, Search, X, MapPin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { API_BASE, api } from '../api';
@@ -132,11 +133,11 @@ export default function IncidentsPage() {
       : `${search.trim() ? `${filtered.length} di ${items.length}` : count} incidenti`;
 
   return (
-    <div className="ops-page">
+    <div className="ops-page incident-list">
       <div className="ops-page-head">
         <div>
           <h1 className="ops-title">Incidenti</h1>
-          <p className="ops-subtitle">{subtitle} · gestione incendi e dispatch droni</p>
+          <p className="ops-subtitle">{subtitle} · gestione incendi e assegnazione droni</p>
         </div>
         <div className="ops-actions">
           <a
@@ -145,14 +146,14 @@ export default function IncidentsPage() {
             target="_blank"
             rel="noreferrer"
           >
-            ⬇ Export CSV
+            <Download size={16} aria-hidden="true" /> Export CSV
           </a>
           <button type="button" className="ops-btn ops-btn-ghost" onClick={load} disabled={loading}>
-            {loading ? 'Aggiornamento…' : 'Aggiorna'}
+            <RefreshCw size={16} aria-hidden="true" /> {loading ? 'Aggiornamento…' : 'Aggiorna'}
           </button>
           {canMutate && (
             <button type="button" className="ops-btn ops-btn-primary" onClick={() => setModalOpen(true)}>
-              🔥 Segnala incendio
+              <Flame size={16} aria-hidden="true" /> Segnala incendio
             </button>
           )}
         </div>
@@ -165,14 +166,14 @@ export default function IncidentsPage() {
         >
           <span>{notice.text}</span>
           <button type="button" className="ops-btn ops-btn-ghost" onClick={() => setNotice(null)} aria-label="Chiudi avviso">
-            ✕
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       )}
 
       <div className="ops-card">
         <div className="ops-card-head">
-          <h2>Filtri</h2>
+          <h2 className="case-heading"><SlidersHorizontal size={18} aria-hidden="true" /> Filtri</h2>
           {hasFilters && (
             <button type="button" className="ops-btn ops-btn-ghost" onClick={resetFilters}>
               Azzera filtri
@@ -210,21 +211,24 @@ export default function IncidentsPage() {
           </div>
           <div className="ops-field incident-filter-search">
             <label className="ops-label" htmlFor="incidents-search">Ricerca</label>
-            <input
-              id="incidents-search"
-              className="ops-input"
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Località, area, descrizione, drone…"
-            />
+            <div className="incident-search-box">
+              <Search size={16} aria-hidden="true" />
+              <input
+                id="incidents-search"
+                className="ops-input"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Località, area, descrizione, drone…"
+              />
+            </div>
           </div>
         </div>
       </div>
 
       <div className="ops-card">
         <div className="ops-card-head">
-          <h2>Elenco</h2>
+          <h2 className="case-heading"><List size={18} aria-hidden="true" /> Elenco</h2>
           {loading && items.length > 0 && <span className="ops-help">Aggiornamento…</span>}
         </div>
 
@@ -263,12 +267,12 @@ export default function IncidentsPage() {
             <table className="ops-table">
               <thead>
                 <tr>
-                  <th>Località</th>
-                  <th>Area</th>
-                  <th>Severità</th>
-                  <th>Stato</th>
-                  <th>Droni assegnati</th>
-                  <th>Rilevato</th>
+                  <th scope="col">Località</th>
+                  <th scope="col">Area</th>
+                  <th scope="col">Severità</th>
+                  <th scope="col">Stato</th>
+                  <th scope="col">Droni assegnati</th>
+                  <th scope="col">Rilevato</th>
                 </tr>
               </thead>
               <tbody>
@@ -277,7 +281,7 @@ export default function IncidentsPage() {
                   const detectedAt = detectedAtOf(item);
                   return (
                     <tr key={item?.id ?? `incident-${index}`}>
-                      <td>
+                      <td data-label="Località">
                         {item?.id != null ? (
                           <Link to={`/ops/incidents/${item.id}`}>
                             <strong>{item.location || `Incidente #${item.id}`}</strong>
@@ -286,21 +290,21 @@ export default function IncidentsPage() {
                           <strong>{item?.location || 'Incidente'}</strong>
                         )}
                         {Number.isFinite(Number(item?.latitude)) && Number.isFinite(Number(item?.longitude)) && (
-                          <div className="incident-coords">{coordsText(item.latitude, item.longitude)}</div>
+                          <div className="incident-coords"><MapPin size={13} aria-hidden="true" /> {coordsText(item.latitude, item.longitude)}</div>
                         )}
                       </td>
-                      <td>{areaNameOf(item)}</td>
-                      <td>
+                      <td data-label="Area">{areaNameOf(item)}</td>
+                      <td data-label="Severità">
                         <span className={`ops-badge ${badgeClass(item?.severity)}`}>
                           {SEVERITY_LABEL[item?.severity] || item?.severity || '—'}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Stato">
                         <span className={`ops-badge ${badgeClass(item?.status)}`}>
                           {FIRE_STATUS_LABEL[item?.status] || item?.status || '—'}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Droni assegnati">
                         {drones.length === 0 ? (
                           <span className="ops-help">Nessuno</span>
                         ) : (
@@ -323,7 +327,7 @@ export default function IncidentsPage() {
                           <div className="incident-mission-count">{item.missionCount} missioni</div>
                         )}
                       </td>
-                      <td>
+                      <td data-label="Rilevato">
                         <span title={fmtDateTime(detectedAt)}>{fmtDateTime(detectedAt)}</span>
                         <div className="incident-coords">{timeAgo(detectedAt)}</div>
                       </td>

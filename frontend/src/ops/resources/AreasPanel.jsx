@@ -1,6 +1,9 @@
+import { Pencil, Plus, RefreshCw, Trash2, MapPin } from 'lucide-react';
+import { reliefs } from '../../components/reliefs';
+import Landscape from '../../components/Landscape';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
-import { SEVERITY_LABEL, badgeClass, errorMessage } from '../format';
+import { badgeClass, errorMessage } from '../format';
 import Field from './Field';
 import ResourceModal, { ConfirmDialog, Notice } from './ResourceModal';
 import { EmptyState, ErrorState, LoadingState } from './ResourceState';
@@ -8,6 +11,15 @@ import { AREA_RISK_OPTIONS } from './constants';
 import { coordsFrom, isBlank, listFrom, recordCoordsText, toInputValue } from './resourceUtils';
 
 const AREAS_PATH = '/api/areas/areas';
+
+const RISK_TEXT = { high: 'alto', medium: 'medio', low: 'basso' };
+
+function terrainFor(area) {
+  const { latitude, longitude } = coordsFrom(area);
+  return reliefs.find(({ bounds: [[south, west], [north, east]] }) =>
+    latitude >= south && latitude <= north && longitude >= west && longitude <= east
+  )?.image;
+}
 
 function emptyAreaForm() {
   return {
@@ -121,7 +133,6 @@ function AreaFormModal({ area, onClose, onSaved }) {
               value={form.name}
               onChange={(event) => update('name', event.target.value)}
               maxLength={255}
-              autoFocus
             />
           </Field>
 
@@ -279,7 +290,7 @@ export default function AreasPanel({ canMutate = false, refreshKey = 0 }) {
         </div>
         <div className="ops-actions">
           <button type="button" className="ops-btn ops-btn-ghost" onClick={reload} disabled={loading}>
-            Aggiorna
+            <RefreshCw size={15}/> Aggiorna
           </button>
           {canMutate ? (
             <button
@@ -287,7 +298,7 @@ export default function AreasPanel({ canMutate = false, refreshKey = 0 }) {
               className="ops-btn ops-btn-primary"
               onClick={() => setModal({ area: null })}
             >
-              Nuova area
+              <Plus size={16}/> Nuova area
             </button>
           ) : null}
         </div>
@@ -320,61 +331,40 @@ export default function AreasPanel({ canMutate = false, refreshKey = 0 }) {
           Nessuna area registrata.
         </EmptyState>
       ) : (
-        <div className="ops-table-wrap">
-          <table className="ops-table">
-            <thead>
-              <tr>
-                <th>Nome</th>
-                <th>Rischio</th>
-                <th>Coordinate</th>
-                <th>Descrizione</th>
-                {canMutate ? <th className="ops-res-actions-col">Azioni</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {areas.map((area) => (
-                <tr key={area.id}>
-                  <td>
-                    <strong>{area.name || '—'}</strong>
-                    <div className="ops-help">ID {area.id}</div>
-                  </td>
-                  <td>
-                    {area.riskLevel ? (
-                      <span className={`ops-badge ${badgeClass(area.riskLevel)}`}>
-                        {SEVERITY_LABEL[area.riskLevel] || area.riskLevel}
-                      </span>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className="ops-res-nowrap">{recordCoordsText(area)}</td>
-                  <td>
-                    <div className="ops-res-description">{area.description || '—'}</div>
-                  </td>
-                  {canMutate ? (
-                    <td>
-                      <div className="ops-res-row-actions">
-                        <button
-                          type="button"
-                          className="ops-btn ops-btn-ghost"
-                          onClick={() => setModal({ area })}
-                        >
-                          Modifica
-                        </button>
-                        <button
-                          type="button"
-                          className="ops-btn ops-btn-danger"
-                          onClick={() => setDeleting(area)}
-                        >
-                          Elimina
-                        </button>
-                      </div>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="ops-territories">
+          {areas.map(area => {
+            const cover = terrainFor(area);
+            return (
+              <article key={area.id}>
+                <div className="ops-terrain">
+                  {cover ? <img alt="" src={cover} loading="lazy" /> : <Landscape kind="areas" />}
+                  {area.riskLevel && (
+                    <span className={`ops-badge ${badgeClass(area.riskLevel)}`}>
+                      Rischio {RISK_TEXT[area.riskLevel] || area.riskLevel}
+                    </span>
+                  )}
+                </div>
+                <div className="ops-territory-body">
+                  <h3>{area.name || '—'}</h3>
+                  <span className="ops-territory-location"><MapPin size={15}/>{recordCoordsText(area)}</span>
+                  <p>{area.description || 'Nessuna descrizione'}</p>
+                </div>
+                <footer>
+                  <span className="ops-help">ID {area.id}</span>
+                  {canMutate && (
+                    <div className="ops-res-row-actions">
+                      <button type="button" className="ops-btn ops-btn-ghost" onClick={() => setModal({ area })}>
+                        <Pencil size={14}/> Modifica
+                      </button>
+                      <button type="button" className="ops-btn ops-btn-danger" onClick={() => setDeleting(area)}>
+                        <Trash2 size={14}/> Elimina
+                      </button>
+                    </div>
+                  )}
+                </footer>
+              </article>
+            );
+          })}
         </div>
       )}
 

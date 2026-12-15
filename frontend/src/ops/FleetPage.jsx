@@ -1,3 +1,4 @@
+import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../auth';
 import { errorMessage } from './format';
@@ -114,7 +115,7 @@ export default function FleetPage() {
   }
 
   return (
-    <div className="ops-page">
+    <div className="ops-page fleet-page">
       <div className="ops-page-head">
         <div>
           <h1 className="ops-title">Flotta droni</h1>
@@ -128,7 +129,7 @@ export default function FleetPage() {
         <div className="ops-actions">
           {canEdit && (
             <button type="button" className="ops-btn ops-btn-primary" onClick={() => setCreateOpen(true)}>
-              + Aggiungi drone
+              <Plus size={17} aria-hidden="true" /> Aggiungi drone
             </button>
           )}
         </div>
@@ -159,7 +160,7 @@ export default function FleetPage() {
 
       <div className="ops-card">
         <div className="ops-card-head">
-          <h2>Filtri</h2>
+          <h2 className="flight-heading"><SlidersHorizontal size={19} aria-hidden="true" /> Filtri</h2>
           {!loading && (
             <span className="ops-help">
               {filtered.length} di {drones.length} droni
@@ -193,7 +194,7 @@ export default function FleetPage() {
           <div className="fleet-empty-actions">
             {drones.length === 0 && canEdit ? (
               <button type="button" className="ops-btn ops-btn-primary" onClick={() => setCreateOpen(true)}>
-                + Aggiungi drone
+                <Plus size={17} aria-hidden="true" /> Aggiungi drone
               </button>
             ) : (
               <button type="button" className="ops-btn" onClick={() => setFilters(EMPTY_FILTERS)}>

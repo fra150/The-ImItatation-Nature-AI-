@@ -7,9 +7,9 @@
 .ops-notice {
   padding: 10px 14px;
   border-radius: 10px;
-  border: 1px solid #166534;
-  background: rgba(22, 101, 52, 0.18);
-  color: #bbf7d0;
+  border: 1px solid #aed9c3;
+  background: var(--ops-ok-soft);
+  color: var(--ops-ok);
   font-size: 13px;
 }
 
@@ -27,12 +27,12 @@
   min-width: 0;
 }
 .missions-name strong { font-size: 13px; }
-.missions-muted { color: var(--muted); font-size: 11px; }
+.missions-muted { color: var(--muted); font-size: 12px; }
 
 .missions-expand {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -40,13 +40,13 @@
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
 }
 .missions-expand:hover { color: var(--text); border-color: var(--accent); }
 
 .missions-expanded-row > td {
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--panel-2);
 }
 .missions-expanded {
   display: flex;
@@ -68,7 +68,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   gap: 6px;
 }
 .missions-wp-item {
@@ -113,7 +113,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .missions-wp-alt-field .ops-input {
   width: 86px;
@@ -139,8 +139,8 @@
   color: var(--text);
 }
 .missions-icon-btn.is-danger:hover:not(:disabled) {
-  border-color: #7f1d1d;
-  color: #fca5a5;
+  border-color: #e4bcbb;
+  color: var(--ops-danger);
 }
 
 /* --- Mappa planner --- */
@@ -149,14 +149,14 @@
   position: absolute;
   z-index: 500;
   left: 10px;
-  bottom: 10px;
+  bottom: 24px;
   max-width: calc(100% - 20px);
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: rgba(15, 20, 25, 0.86);
+  background: rgba(255, 255, 255, .96);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: 12.5px;
   pointer-events: none;
 }
 .missions-map-hint.is-readonly { color: var(--muted); }
@@ -191,13 +191,13 @@
   gap: 6px;
 }
 .missions-result {
-  border-color: #166534;
-  background: rgba(22, 101, 52, 0.1);
+  border-color: #aed9c3;
+  background: var(--ops-ok-soft);
 }
 .missions-result p { margin: 0; }
 .missions-gate {
-  border-color: #92400e;
-  background: rgba(146, 64, 14, 0.12);
+  border-color: #e6c286;
+  background: var(--ops-warn-soft);
 }
 .missions-gate strong { font-size: 14px; }
 .missions-gate p { margin: 0; }
@@ -208,6 +208,69 @@
 }
 .missions-error-help {
   margin: 6px 0 0;
-  color: #fecaca;
-  font-size: 11.5px;
+  color: var(--ops-danger);
+  font-size: 12.5px;
+}
+
+.missions-expand[aria-expanded=true] { color: var(--accent); background: #e7f5ef; border-color: #bfdece; }
+.missions-expand[aria-expanded=true] svg { transform: rotate(90deg); }
+.missions-map-hint { box-shadow: 0 2px 6px #1a3b2b1f; }
+.missions-name strong, .missions-expanded-head, .missions-wp-body { overflow-wrap: anywhere; }
+.missions-name strong { color: var(--text); }
+.missions-wp-item { flex-wrap: wrap; }
+.missions-page .ops-filters .ops-field { flex: 1 1 180px; min-width: 0; }
+.missions-icon-btn { width: 34px; height: 34px; }
+.missions-form-actions { border-top: 1px solid var(--border); padding-top: 16px; }
+.ops-planner .missions-map-wrap { container-type: inline-size; }
+.ops-planner .ops-planner-map { height: clamp(330px, 49dvh, 550px); }
+.ops-planner .ops-card { container-type: inline-size; }
+@container (max-width: 420px) {
+  .missions-wp-editor .ops-waypoint { grid-template-columns: 26px minmax(0, 1fr); align-items: start; }
+  .missions-wp-buttons { grid-column: 2; gap: 8px; }
+  .missions-icon-btn { width: 40px; height: 40px; background: var(--panel); border-color: var(--border); }
+  .missions-wp-coords { white-space: normal; overflow-wrap: anywhere; }
+}
+.missions-page .ops-card[aria-busy] { container-type: inline-size; }
+@container (max-width: 1090px) {
+  .missions-table-wrap .ops-table, .missions-table-wrap tbody { display: block; min-width: 0; width: 100%; }
+  .missions-table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .missions-table-wrap .mission-entry {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+    gap: 14px;
+    align-items: start;
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .missions-table-wrap .mission-entry > td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    white-space: normal;
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .mission-entry [data-label]:not(:first-child)::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
+  .mission-entry td:first-child, .mission-entry .missions-actions-cell { grid-column: 1 / -1; }
+  .missions-name-cell { min-width: 0; max-width: 100%; align-items: center; }
+  .missions-actions-cell .ops-actions { flex-wrap: wrap; }
+  .missions-expanded-row, .missions-expanded-row > td { display: block; }
+  .missions-expanded { padding: 0; }
+  .missions-name strong { font-size: 15px; }
+}
+@container (max-width: 560px) {
+  .missions-table-wrap .mission-entry { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px 10px; }
+  .missions-expand { width: 38px; height: 38px; flex-basis: 38px; }
+  .missions-actions-cell .ops-btn { min-height: 40px; }
+}
+
+.ops-planner-map .ops-place {
+  max-width: 135px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 580;
+  box-shadow: 0 2px 6px #12382b1c;
 }

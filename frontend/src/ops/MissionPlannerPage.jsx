@@ -1,3 +1,4 @@
+import { Route, ClipboardList, Save, Send } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -296,7 +297,7 @@ export default function MissionPlannerPage() {
           <div className="ops-planner">
             <div className="ops-card">
               <div className="ops-card-head">
-                <h2>Percorso</h2>
+                <h2 className="flight-heading"><Route size={19} aria-hidden="true" /> Percorso</h2>
                 <span className="ops-badge is-muted">
                   {waypoints.length} waypoint · {formatDistance(pathLength)}
                 </span>
@@ -332,7 +333,7 @@ export default function MissionPlannerPage() {
 
             <div className="ops-card">
               <div className="ops-card-head">
-                <h2>Dati missione</h2>
+                <h2 className="flight-heading"><ClipboardList size={19} aria-hidden="true" /> Dati missione</h2>
                 {!canWrite && <span className="ops-badge is-warn">Sola lettura</span>}
               </div>
 
@@ -422,7 +423,7 @@ export default function MissionPlannerPage() {
                       onClick={() => handleSave(false)}
                       disabled={Boolean(saving)}
                     >
-                      {saving === 'save' ? 'Salvataggio…' : 'Salva'}
+                      <Save size={16} aria-hidden="true" /> {saving === 'save' ? 'Salvataggio…' : 'Salva'}
                     </button>
                     <button
                       type="button"
@@ -430,7 +431,7 @@ export default function MissionPlannerPage() {
                       onClick={() => handleSave(true)}
                       disabled={Boolean(saving)}
                     >
-                      {saving === 'dispatch' ? 'Invio…' : 'Salva e invia'}
+                      <Send size={16} aria-hidden="true" /> {saving === 'dispatch' ? 'Invio…' : 'Salva e invia'}
                     </button>
                   </div>
                 ) : (

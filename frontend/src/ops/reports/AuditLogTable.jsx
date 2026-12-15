@@ -35,19 +35,19 @@ export default function AuditLogTable({ items }) {
 
             return (
               <tr key={item?.id ?? `${item?.createdAt || 'audit'}-${index}`}>
-                <td>{fmtDateTime(item?.createdAt)}</td>
-                <td>
+                <td data-label="Data e ora">{fmtDateTime(item?.createdAt)}</td>
+                <td data-label="Attore">
                   <div>{actor}</div>
                   {role ? <div className="ops-help">{role}</div> : null}
                 </td>
-                <td>
+                <td data-label="Azione">
                   <span className="ops-audit-action">{actionLabel || '—'}</span>
                   {action && actionLabel !== action ? (
                     <div className="ops-help">{action}</div>
                   ) : null}
                 </td>
-                <td>{entityFull}</td>
-                <td>
+                <td data-label="Entità">{entityFull}</td>
+                <td data-label="Dettaglio">
                   {detail.text === '—' ? (
                     '—'
                   ) : (
@@ -56,7 +56,7 @@ export default function AuditLogTable({ items }) {
                     </code>
                   )}
                 </td>
-                <td>
+                <td data-label="IP">
                   <span title={item?.userAgent || undefined}>{item?.ip || '—'}</span>
                 </td>
               </tr>

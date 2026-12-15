@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { fmtDateTime } from '../format';
@@ -18,7 +19,7 @@ export default function MissionsTable({
   const columns = canWrite ? 9 : 8;
 
   return (
-    <div className="ops-table-wrap">
+    <div className="ops-table-wrap missions-table-wrap">
       <table className="ops-table">
         <thead>
           <tr>
@@ -48,8 +49,8 @@ export default function MissionsTable({
 
             return (
               <Fragment key={mission.id}>
-                <tr>
-                  <td>
+                <tr className="mission-entry">
+                  <td data-label="Missione">
                     <div className="missions-name-cell">
                       <button
                         type="button"
@@ -58,7 +59,7 @@ export default function MissionsTable({
                         aria-label={`${expanded ? 'Nascondi' : 'Mostra'} waypoint di ${missionName}`}
                         onClick={() => onToggle(mission.id)}
                       >
-                        {expanded ? '▾' : '▸'}
+                        <ChevronRight size={17} aria-hidden="true" />
                       </button>
                       <div className="missions-name">
                         <strong>{missionName}</strong>
@@ -66,27 +67,27 @@ export default function MissionsTable({
                       </div>
                     </div>
                   </td>
-                  <td>
+                  <td data-label="Drone">
                     {droneId != null ? (
                       <Link to={`/ops/fleet/${droneId}`}>{droneLabel(drone) || `Drone #${droneId}`}</Link>
                     ) : (
                       <span className="ops-help">—</span>
                     )}
                   </td>
-                  <td>
+                  <td data-label="Incendio">
                     {fireId != null ? (
                       <Link to={`/ops/incidents/${fireId}`}>{fireLabel(fire) || `Incendio #${fireId}`}</Link>
                     ) : (
                       <span className="ops-help">—</span>
                     )}
                   </td>
-                  <td>
+                  <td data-label="Stato">
                     <MissionStatusBadge status={mission.status} />
                   </td>
-                  <td>{waypoints.length}</td>
-                  <td>{fmtDateTime(mission.createdAt)}</td>
-                  <td>{fmtDateTime(mission.startedAt)}</td>
-                  <td>{fmtDateTime(mission.completedAt)}</td>
+                  <td data-label="Waypoint">{waypoints.length}</td>
+                  <td data-label="Creata">{fmtDateTime(mission.createdAt)}</td>
+                  <td data-label="Avviata">{fmtDateTime(mission.startedAt)}</td>
+                  <td data-label="Conclusa">{fmtDateTime(mission.completedAt)}</td>
                   {canWrite && (
                     <td className="missions-actions-cell">
                       <div className="ops-actions">

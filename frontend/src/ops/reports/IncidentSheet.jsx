@@ -192,15 +192,15 @@ export default function IncidentSheet({ data, generatedAt, incidentId, operator 
             <tbody>
               {drones.map((drone, index) => (
                 <tr key={drone?.id ?? `drone-${index}`}>
-                  <td>{droneName(drone)}</td>
-                  <td>{textOr(drone?.model)}</td>
-                  <td>{DRONE_STATUS_LABEL[drone?.status] || drone?.status || '—'}</td>
-                  <td>
+                  <td data-label="Identificativo">{droneName(drone)}</td>
+                  <td data-label="Modello">{textOr(drone?.model)}</td>
+                  <td data-label="Stato">{DRONE_STATUS_LABEL[drone?.status] || drone?.status || '—'}</td>
+                  <td data-label="Batteria">
                     {drone?.batteryLevel !== null && drone?.batteryLevel !== undefined
                       ? `${fmtNumber(drone.batteryLevel)}%`
                       : '—'}
                   </td>
-                  <td>
+                  <td data-label="Connessione">
                     {drone?.online === true ? 'Online' : drone?.online === false ? 'Offline' : '—'}
                   </td>
                 </tr>
@@ -228,7 +228,7 @@ export default function IncidentSheet({ data, generatedAt, incidentId, operator 
             <tbody>
               {missions.map((mission, index) => (
                 <tr key={mission?.id ?? `mission-${index}`}>
-                  <td>
+                  <td data-label="Missione">
                     <strong>
                       {mission?.name ||
                         (mission?.id !== null && mission?.id !== undefined
@@ -239,18 +239,18 @@ export default function IncidentSheet({ data, generatedAt, incidentId, operator 
                       <div className="ops-report-note-sm">{mission.notes}</div>
                     ) : null}
                   </td>
-                  <td>
+                  <td data-label="Stato">
                     {MISSION_STATUS_LABEL[mission?.status] || mission?.status || '—'}
                   </td>
-                  <td>
+                  <td data-label="Drone">
                     {mission?.drone
                       ? droneName(mission.drone)
                       : mission?.droneId !== null && mission?.droneId !== undefined
                         ? `Drone #${mission.droneId}`
                         : '—'}
                   </td>
-                  <td>{fmtDateTime(mission?.startedAt || mission?.createdAt)}</td>
-                  <td>{fmtDateTime(mission?.completedAt)}</td>
+                  <td data-label="Inizio">{fmtDateTime(mission?.startedAt || mission?.createdAt)}</td>
+                  <td data-label="Fine">{fmtDateTime(mission?.completedAt)}</td>
                 </tr>
               ))}
             </tbody>

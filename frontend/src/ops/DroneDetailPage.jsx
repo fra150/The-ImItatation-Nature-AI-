@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth';
@@ -120,7 +121,7 @@ export default function DroneDetailPage() {
   return (
     <div className="ops-page">
       <Link className="fleet-back" to="/ops/fleet">
-        ← Torna alla flotta
+        <ArrowLeft size={17} aria-hidden="true" /> Torna alla flotta
       </Link>
 
       {loading ? (

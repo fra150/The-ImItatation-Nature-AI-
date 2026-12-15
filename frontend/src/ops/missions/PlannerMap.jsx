@@ -1,3 +1,4 @@
+import { addBaseMap } from '../baseMap';
 import { useEffect, useMemo, useRef } from 'react';
 import L from 'leaflet';
 import { coordOf, fireCoord } from './missionUtils';
@@ -41,10 +42,7 @@ export default function PlannerMap({
     const map = L.map(hostRef.current).setView(DEFAULT_CENTER, DEFAULT_ZOOM);
     mapRef.current = map;
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(map);
+    addBaseMap(map, 19);
 
     layerRef.current = L.layerGroup().addTo(map);
 
@@ -86,9 +84,56 @@ export default function PlannerMap({
   }, [fire, drone, areas]);
 
   useEffect(() => {
-    if (!mapRef.current || !focus) return;
-    mapRef.current.setView(focus.point, focus.zoom);
-  }, [focus]);
+    const map = mapRef.current;
+    if (!map) return;
+    if (focus) map.setView(focus.point, focus.zoom);
+    else {
+      const points = areas.map(coordOf).filter(Boolean);
+      if (points.length) map.fitBounds(points, { padding: [40, 40], maxZoom: 12 });
+    }
+  }, [focus, areas]);
+
+  // A zoom ridotto i centri possono distare pochi pixel. Scegli il primo
+  // lato libero e mantieni le etichette fuori dalle aree dei comandi.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const labels = L.layerGroup().addTo(map);
+    function layoutLabels() {
+      labels.clearLayers();
+      const occupied = [];
+      const { x: width, y: height } = map.getSize();
+      for (const area of areas) {
+        const point = coordOf(area);
+        if (!point || !area.name) continue;
+        const { x, y } = map.latLngToContainerPoint(point);
+        if (x < 0 || y < 0 || x > width || y > height) continue;
+        for (const direction of ['top', 'bottom']) {
+          const label = document.createElement('span');
+          label.textContent = area.name;
+          const sign = direction === 'top' ? -1 : 1;
+          const tip = L.tooltip({ direction, offset: [0, sign * 12], className: 'ops-place' })
+            .setLatLng(point).setContent(label).addTo(labels);
+          const box = tip.getElement().getBoundingClientRect();
+          const frame = map.getContainer().getBoundingClientRect();
+          const overlaps = occupied.some(b => box.left < b.right + 4 && box.right > b.left - 4 &&
+            box.top < b.bottom + 5 && box.bottom > b.top - 5);
+          if (!overlaps && box.left >= frame.left && box.right <= frame.right &&
+              box.top > frame.top + 44 && box.bottom < frame.bottom - 64) {
+            occupied.push(box);
+            break;
+          }
+          labels.removeLayer(tip);
+        }
+      }
+    }
+    layoutLabels();
+    map.on('moveend resize', layoutLabels);
+    return () => {
+      map.off('moveend resize', layoutLabels);
+      labels.remove();
+    };
+  }, [areas]);
 
   // Ridisegna contesto e waypoint a ogni modifica del percorso.
   useEffect(() => {
@@ -101,12 +146,13 @@ export default function PlannerMap({
       if (!point) return;
       L.circleMarker(point, {
         radius: 12,
-        color: '#e2581f',
+        color: '#097761',
         weight: 1,
-        fillColor: '#e2581f',
-        fillOpacity: 0.07,
+        fillColor: '#097761',
+        fillOpacity: 0.25,
         interactive: false,
       }).addTo(layer);
+
     });
 
     const firePoint = fire ? fireCoord(fire, areas) : null;
@@ -137,7 +183,7 @@ export default function PlannerMap({
       .map((waypoint) => [Number(waypoint.latitude), Number(waypoint.longitude)])
       .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng));
     if (points.length > 1) {
-      L.polyline(points, { color: '#e2581f', weight: 3, dashArray: '6 4', opacity: 0.9 }).addTo(layer);
+      L.polyline(points, { color: '#097761', weight: 3, dashArray: '6 4', opacity: 0.9 }).addTo(layer);
     }
 
     waypoints.forEach((waypoint, index) => {

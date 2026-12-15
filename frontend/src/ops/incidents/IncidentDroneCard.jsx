@@ -1,3 +1,4 @@
+import { Drone, Battery, Droplet, ArrowRight, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api';
@@ -115,7 +116,7 @@ export default function IncidentDroneCard({ drone, incident, canMutate, onChange
     <div className="ops-drone-card">
       <div className="incident-drone-card-head">
         <div>
-          <div className="incident-drone-title">🚁 {identifier}</div>
+          <div className="incident-drone-title"><Drone size={16} aria-hidden="true" /> {identifier}</div>
           {drone?.model && drone.model !== identifier && (
             <div className="incident-drone-sub">{drone.model}</div>
           )}
@@ -126,13 +127,13 @@ export default function IncidentDroneCard({ drone, incident, canMutate, onChange
       </div>
 
       <div className="incident-drone-meta">
-        {batteryKnown && <span className="ops-badge is-muted">🔋 {Math.round(batteryValue)}%</span>}
+        {batteryKnown && <span className="ops-badge is-muted"><Battery size={16} aria-hidden="true" /> {Math.round(batteryValue)}%</span>}
         {typeof drone?.online === 'boolean' && (
           <span className={`ops-badge ${drone.online ? 'is-ok' : 'is-danger'}`}>
             {drone.online ? 'Online' : 'Offline'}
           </span>
         )}
-        {payloadKnown && <span className="ops-badge is-muted">💧 {payload} L</span>}
+        {payloadKnown && <span className="ops-badge is-muted"><Droplet size={16} aria-hidden="true" /> {payload} L</span>}
       </div>
 
       {batteryKnown && (
@@ -150,7 +151,7 @@ export default function IncidentDroneCard({ drone, incident, canMutate, onChange
 
       <div className="incident-drone-links">
         <Link className="ops-btn ops-btn-ghost" to={`/ops/fleet/${drone.id}`}>
-          Dettaglio drone →
+          Dettaglio drone <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
 
@@ -230,7 +231,7 @@ export default function IncidentDroneCard({ drone, incident, canMutate, onChange
             aria-labelledby={`release-agent-title-${drone.id}`}
           >
             <div className="ops-card-head">
-              <h2 id={`release-agent-title-${drone.id}`}>💧 Sgancia agente</h2>
+              <h2 id={`release-agent-title-${drone.id}`}><Droplet size={16} aria-hidden="true" /> Sgancia agente</h2>
               <button
                 type="button"
                 className="ops-btn ops-btn-ghost"
@@ -238,7 +239,7 @@ export default function IncidentDroneCard({ drone, incident, canMutate, onChange
                 disabled={Boolean(busy)}
                 aria-label="Chiudi"
               >
-                ✕
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 

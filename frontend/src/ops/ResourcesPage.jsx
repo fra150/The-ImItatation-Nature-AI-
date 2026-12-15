@@ -1,3 +1,4 @@
+import { MapPinned, RadioTower, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth';
@@ -8,8 +9,8 @@ import UsersPanel from './resources/UsersPanel';
 import './resources/resources.css';
 
 const BASE_TABS = [
-  { key: 'areas', label: 'Aree' },
-  { key: 'sensors', label: 'Sensori' },
+  { key: 'areas', icon: MapPinned, label: 'Aree' },
+  { key: 'sensors', icon: RadioTower, label: 'Sensori' },
 ];
 
 export default function ResourcesPage() {
@@ -30,7 +31,7 @@ export default function ResourcesPage() {
     if (!isAdmin && tab === 'users') setParams({}, { replace: true });
   }, [isAdmin, tab, setParams]);
 
-  const tabs = isAdmin ? [...BASE_TABS, { key: 'users', label: 'Utenti' }] : BASE_TABS;
+  const tabs = isAdmin ? [...BASE_TABS, { key: 'users', icon: Users, label: 'Utenti' }] : BASE_TABS;
   const activeTab = !isAdmin && tab === 'users' ? 'areas' : tab;
 
   return (
@@ -39,19 +40,10 @@ export default function ResourcesPage() {
         <div>
           <h1 className="ops-title">Risorse</h1>
           <p className="ops-subtitle">
-            Aree operative, sensori sul campo e account della console.
+            {isAdmin ? 'Aree operative, sensori sul campo e account della console.' : 'Aree operative e sensori sul campo.'}
           </p>
         </div>
-        <div className="ops-actions">
-          {!canMutate ? <span className="ops-badge is-muted">Sola lettura</span> : null}
-          <button
-            type="button"
-            className="ops-btn ops-btn-ghost"
-            onClick={() => setRefreshKey((value) => value + 1)}
-          >
-            Aggiorna
-          </button>
-        </div>
+        {!canMutate && <span className="ops-badge is-muted">Sola lettura</span>}
       </div>
 
       <div className="ops-tabs" role="tablist" aria-label="Risorse">
@@ -65,7 +57,7 @@ export default function ResourcesPage() {
             className={`ops-tab${activeTab === item.key ? ' active' : ''}`}
             onClick={() => setParams({ tab: item.key })}
           >
-            {item.label}
+            <item.icon size={16} aria-hidden="true"/> {item.label}
           </button>
         ))}
       </div>

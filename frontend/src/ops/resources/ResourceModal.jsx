@@ -1,13 +1,30 @@
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 export default function ResourceModal({ title, subtitle, wide = false, onClose, children }) {
   const titleId = useId();
+  const dialog = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
   useEffect(() => {
+    const previousFocus = document.activeElement;
+    const node = dialog.current;
+    (node.querySelector('input:enabled, select:enabled, textarea:enabled') || node).focus();
     const onKeyDown = (event) => {
+      if (event.key === 'Tab') {
+        const items = node.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]');
+        const first = items[0], last = items[items.length - 1];
+        const focused = document.activeElement;
+        if (event.shiftKey && (focused === node || focused === first)) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && focused === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
       if (event.key === 'Escape') closeRef.current?.();
     };
     document.addEventListener('keydown', onKeyDown);
@@ -16,6 +33,7 @@ export default function ResourceModal({ title, subtitle, wide = false, onClose, 
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      previousFocus?.focus({ preventScroll: true });
     };
   }, []);
 
@@ -29,6 +47,8 @@ export default function ResourceModal({ title, subtitle, wide = false, onClose, 
     >
       <div
         className={`ops-modal${wide ? ' ops-res-modal-wide' : ''}`}
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -44,7 +64,7 @@ export default function ResourceModal({ title, subtitle, wide = false, onClose, 
             onClick={() => closeRef.current?.()}
             aria-label="Chiudi finestra"
           >
-            ✕
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
         {children}

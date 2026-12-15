@@ -1,3 +1,4 @@
+import { Zap } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import {
@@ -17,7 +18,7 @@ function dispatchFailure(message) {
     return "L'incendio è già estinto: riaprilo prima di inviare un drone.";
   }
   if (/not available/i.test(text)) {
-    return 'Il drone selezionato non è più disponibile. Scegli un altro drone o il dispatch automatico.';
+    return 'Il drone selezionato non è più disponibile. Scegli un altro drone o l’assegnazione automatica.';
   }
   if (/no available|nessun drone|no drone|unavailable|409/i.test(text)) {
     return 'Nessun drone disponibile per il dispatch (HTTP 409). Rifornisci o libera un drone e riprova.';
@@ -156,7 +157,7 @@ export default function IncidentActions({ incident, canMutate, onChanged }) {
   return (
     <div className="ops-card">
       <div className="ops-card-head">
-        <h2>Azioni incidente</h2>
+        <h2 className="case-heading"><Zap size={18} aria-hidden="true" /> Azioni incidente</h2>
         <span className={`ops-badge ${badgeClass(incident?.status)}`}>
           {FIRE_STATUS_LABEL[incident?.status] || incident?.status || '—'}
         </span>
@@ -199,7 +200,7 @@ export default function IncidentActions({ incident, canMutate, onChanged }) {
           </section>
 
           <section className="incident-action-block">
-            <h3>Dispatch drone</h3>
+            <h3>Assegna drone</h3>
             <div className="incident-action-row">
               <div className="ops-field">
                 <label className="ops-label" htmlFor="incident-dispatch-drone">Drone</label>
@@ -210,11 +211,11 @@ export default function IncidentActions({ incident, canMutate, onChanged }) {
                   onChange={(e) => setDroneId(e.target.value)}
                   disabled={dispatchBusy || dronesLoading || isExtinguished}
                 >
-                  <option value="">Automatico — drone disponibile più vicino</option>
+                  <option value="">Più vicino disponibile</option>
                   {drones.map((drone) => (
                     <option key={drone.id} value={drone.id}>
                       {droneLabel(drone)} · {DRONE_STATUS_LABEL[drone.status] || drone.status}
-                      {Number.isFinite(Number(drone.batteryLevel)) ? ` · 🔋 ${Math.round(Number(drone.batteryLevel))}%` : ''}
+                      {Number.isFinite(Number(drone.batteryLevel)) ? ` · Batteria ${Math.round(Number(drone.batteryLevel))}%` : ''}
                     </option>
                   ))}
                 </select>

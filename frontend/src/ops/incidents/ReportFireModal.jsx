@@ -1,3 +1,4 @@
+import { Flame, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { SEVERITY_LABEL, errorMessage } from '../format';
@@ -127,7 +128,7 @@ export default function ReportFireModal({ onClose, onCreated }) {
     >
       <div className="ops-modal" role="dialog" aria-modal="true" aria-labelledby="report-fire-title">
         <div className="ops-card-head">
-          <h2 id="report-fire-title">🔥 Segnala incendio</h2>
+          <h2 id="report-fire-title"><Flame size={20} aria-hidden="true" /> Segnala incendio</h2>
           <button
             type="button"
             className="ops-btn ops-btn-ghost"
@@ -135,7 +136,7 @@ export default function ReportFireModal({ onClose, onCreated }) {
             disabled={submitting}
             aria-label="Chiudi"
           >
-            ✕
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
         <p className="ops-help">

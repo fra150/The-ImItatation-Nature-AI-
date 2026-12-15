@@ -21,14 +21,14 @@
   line-height: 1.4;
 }
 .ops-res-notice.is-ok {
-  color: #86efac;
-  border-color: #166534;
-  background: rgba(22, 101, 52, 0.2);
+  color: var(--ops-ok);
+  border-color: #c1e6d6;
+  background: var(--ops-ok-soft);
 }
 .ops-res-notice.is-error {
-  color: #fca5a5;
-  border-color: #7f1d1d;
-  background: rgba(127, 29, 29, 0.25);
+  color: var(--ops-danger);
+  border-color: #facdc9;
+  background: var(--ops-danger-soft);
 }
 .ops-res-notice-close {
   flex: 0 0 auto;
@@ -43,6 +43,7 @@
 .ops-modal.ops-res-modal-wide {
   width: min(820px, 100%);
 }
+.ops-modal[role="dialog"]:focus { outline: none; }
 .ops-res-modal-subtitle {
   margin: 4px 0 0;
   color: var(--muted);
@@ -77,7 +78,7 @@
   grid-column: 1 / -1;
 }
 .ops-res-field-error {
-  color: #fca5a5;
+  color: var(--ops-danger);
   font-size: 11px;
 }
 .ops-res-modal-actions {
@@ -125,4 +126,60 @@
   .ops-res-description {
     max-width: none;
   }
+}
+
+.ops-res-panel { container: resources / inline-size; }
+.ops-res-panel > .ops-card { gap: 20px; }
+.ops-page:has(.ops-res-panel) .ops-tab { display: inline-flex; gap: 8px; align-items: center; padding: 11px 15px; }
+.ops-res-panel .ops-card-head p { margin-top: 3px; }
+.ops-res-row-actions .ops-btn { min-height: 34px; padding: 6px 9px; font-size: 12px; }
+.ops-res-row-actions .ops-btn-danger { background: white; color: var(--ops-danger); border-color: #eed5d1; }
+.ops-res-row-actions .ops-btn-danger:hover:not(:disabled) { background: var(--ops-danger-soft); filter: none; }
+.ops-territories {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 286px), 1fr));
+  gap: 16px;
+}
+.ops-territories article {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+}
+.ops-terrain {
+  position: relative; overflow: hidden; height: clamp(120px, 14cqw, 190px);
+  color: #43856c; background: linear-gradient(120deg, #f1f8f3, #d6eadd);
+}
+.ops-terrain img { width: 100%; height: 100%; object-fit: cover; }
+.ops-terrain .na-land { width: 100%; max-width: none; color: inherit; }
+.ops-terrain .ops-badge {
+  position: absolute; top: 12px; left: 12px; gap: 6px; padding: 5px 9px;
+  background: white; box-shadow: 0 1px 5px #1c302933;
+}
+.ops-terrain .ops-badge::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.ops-territory-body { padding: 16px; flex: 1; overflow-wrap: anywhere; }
+.ops-territory-body h3 { margin: 0; font-size: 17px; letter-spacing: -.03em; }
+.ops-territory-location { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-variant-numeric: tabular-nums; color: var(--accent); font-size: 12px; }
+.ops-territory-body p { margin: 12px 0 0; white-space: pre-wrap; color: var(--muted); font-size: 13px; }
+.ops-territories footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; border-top: 1px solid var(--border); padding: 12px 15px; }
+@container resources (max-width: 910px) {
+  .ops-res-panel .ops-table-wrap { border: 0; border-radius: 0; }
+  .ops-res-panel .ops-table, .ops-res-panel tbody, .ops-res-panel tr { display: grid; min-width: 0; gap: 12px; }
+  .ops-res-panel thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .ops-res-panel tbody { grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); }
+  .ops-res-panel tr { padding: 15px; border: 1px solid var(--border); border-radius: 12px; }
+  .ops-res-panel .ops-table td { border: 0; padding: 0; overflow-wrap: anywhere; white-space: normal; }
+  .ops-res-panel .ops-table td:first-child { font-size: 15px; }
+  .ops-res-panel td:not(:first-child) { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; }
+  .ops-res-panel td:not(:first-child)::before { content: attr(data-label); color: var(--muted); }
+  .ops-res-panel .ops-table td[data-label="Azioni"] { border-top: 1px solid var(--border); padding-top: 12px; justify-content: end; }
+  .ops-res-panel td[data-label="Azioni"]::before { display: none; }
+}
+@media (max-width: 520px) {
+  .ops-page:has(.ops-res-panel) .ops-tab { padding: 10px 8px; gap: 5px; flex: auto; justify-content: center; }
+  .ops-res-panel .ops-card-head .ops-actions { width: 100%; }
+  .ops-res-panel .ops-card-head .ops-actions .ops-btn { flex: auto; padding-inline: 8px; }
+  .ops-territories footer { padding-inline: 10px; }
 }

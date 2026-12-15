@@ -1,3 +1,4 @@
+import { addBaseMap } from '../baseMap';
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { DRONE_STATUS_LABEL, FIRE_STATUS_LABEL, SEVERITY_LABEL } from '../format';
@@ -5,7 +6,7 @@ import { droneCoords, incidentCoords } from './geo';
 
 const FIRE_ICON = L.divIcon({
   className: 'incident-map-marker',
-  html: '<span aria-hidden="true">🔥</span>',
+  html: '<span aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a8 8 0 0 1-8-8q0-3 3-7l2 5Q13 7 11 1q9 6 9 13a8 8 0 0 1-8 8Z"/></svg></span>',
   iconSize: [30, 30],
   iconAnchor: [15, 15],
   popupAnchor: [0, -14],
@@ -13,7 +14,7 @@ const FIRE_ICON = L.divIcon({
 
 const DRONE_ICON = L.divIcon({
   className: 'incident-map-marker incident-map-marker-drone',
-  html: '<span aria-hidden="true">🚁</span>',
+  html: '<span aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M7 7l10 10M17 7 7 17"/><circle cx="6" cy="6" r="4"/><circle cx="18" cy="6" r="4"/><circle cx="6" cy="18" r="4"/><circle cx="18" cy="18" r="4"/></svg></span>',
   iconSize: [26, 26],
   iconAnchor: [13, 13],
   popupAnchor: [0, -12],
@@ -57,10 +58,7 @@ export default function IncidentMiniMap({ incident, drones = [] }) {
     const hasFire = Number.isFinite(fireLat) && Number.isFinite(fireLng);
     map.setView(hasFire ? [fireLat, fireLng] : ITALY_CENTER, hasFire ? 13 : 6);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 18,
-    }).addTo(map);
+    addBaseMap(map, 18);
 
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -94,7 +92,7 @@ export default function IncidentMiniMap({ incident, drones = [] }) {
         zIndexOffset: 500,
       });
       marker.bindPopup(
-        `<strong>🔥 ${escapeHtml(incident?.location || 'Incendio')}</strong><br/>` +
+        `<strong>${escapeHtml(incident?.location || 'Incendio')}</strong><br/>` +
           `${escapeHtml(SEVERITY_LABEL[incident?.severity] || incident?.severity || 'gravità n.d.')} · ` +
           `${escapeHtml(FIRE_STATUS_LABEL[incident?.status] || incident?.status || 'stato n.d.')}`,
       );
@@ -112,9 +110,9 @@ export default function IncidentMiniMap({ incident, drones = [] }) {
         title: label,
       });
       marker.bindPopup(
-        `<strong>🚁 ${escapeHtml(label)}</strong><br/>` +
+        `<strong>${escapeHtml(label)}</strong><br/>` +
           `${escapeHtml(DRONE_STATUS_LABEL[drone?.status] || drone?.status || 'stato n.d.')} · ` +
-          `🔋 ${Number.isFinite(battery) ? `${Math.round(battery)}%` : 'n.d.'}`,
+          `Batteria ${Number.isFinite(battery) ? `${Math.round(battery)}%` : 'n.d.'}`,
       );
       marker.addTo(layer);
       points.push([point.latitude, point.longitude]);

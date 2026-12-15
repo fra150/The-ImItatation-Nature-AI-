@@ -1,24 +1,12 @@
 import { Link } from 'react-router-dom';
+import { Flame, Drone, Route } from 'lucide-react';
 
-/** Scorciatoie alle azioni operative più frequenti dalla situazione generale. */
 export default function QuickActions() {
   return (
-    <div className="ops-card">
-      <div className="ops-card-head">
-        <h2>Azioni rapide</h2>
-        <span className="ops-help">Scorciatoie operative</span>
-      </div>
-      <div className="ops-actions">
-        <Link to="/ops/incidents" className="ops-btn ops-btn-primary">
-          🔥 Gestisci incidenti
-        </Link>
-        <Link to="/ops/missions/new" className="ops-btn">
-          🗺️ Pianifica missione
-        </Link>
-        <Link to="/ops/fleet" className="ops-btn ops-btn-ghost">
-          🚁 Gestisci flotta
-        </Link>
-      </div>
-    </div>
+    <nav className="ov-quick" aria-label="Azioni rapide">
+      <Link to="/ops/incidents"><Flame aria-hidden size={17} /> Gestisci incidenti</Link>
+      <Link to="/ops/missions/new"><Route aria-hidden size={17} /> Pianifica missione</Link>
+      <Link to="/ops/fleet"><Drone aria-hidden size={17} /> Gestisci flotta</Link>
+    </nav>
   );
 }
