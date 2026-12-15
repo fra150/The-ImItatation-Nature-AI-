@@ -13,6 +13,7 @@
 //    dipendere dal trasporto → unit-test diretti.
 //  - Degradazione con grazia: senza client, i publish sono no-op che ritornano
 //    false (come il resto del progetto).
+const { normalizeReading } = require('./deviceReadings');
 const logger = require('../utils/logger');
 const realtime = require('./realtimeService');
 const fireWorkflow = require('./fireWorkflowService');
@@ -55,25 +56,42 @@ function parseTopic(topic) {
   if (parts.length !== 3) return null;
   const [domain, id, kind] = parts;
   if (domain !== 'drones' && domain !== 'sensors') return null;
+  if (!id || id.length > 255 || Array.from(id).some(c => c < " " || c === "+" || c === "#")) return null;
+  if (domain === 'sensors' && (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647)) return null;
   return { domain, id, kind };
 }
 
 let activeClient = null;
+let detachClient = null;
+let subscribed = false;
+const sensorReadings = new Map();
+const MAX_SENSOR_READINGS = 2048;
+
+function getSensorReading(id) {
+  return sensorReadings.get(String(id)) || null;
+}
+
+function getConnectionStatus() {
+  const connected = activeClient?.connected === true;
+  return { configured: Boolean(activeClient || process.env.MQTT_BROKER_URL), connected, subscribed: connected && subscribed };
+}
 let offlineWatchdogTimer = null;
 
 // Trova un drone dal riferimento del topic: prima per identifier, poi per PK
 // numerica (così funziona sia "SKYDIO-01" sia "7").
 async function findDrone(ref) {
   let drone = await Drone.findOne({ where: { identifier: ref } });
-  if (!drone && /^\d+$/.test(String(ref))) drone = await Drone.findByPk(Number(ref));
+  if (!drone && /^\d+$/.test(String(ref)) && Number(ref) <= 2147483647) drone = await Drone.findByPk(Number(ref));
   return drone;
 }
 
 const num = (v) => (Number.isFinite(v) ? v : undefined);
 
 // --- Handler telemetria drone -> aggiorna snapshot live + emette ------------
-async function handleDroneTelemetry(ref, data = {}) {
-  const drone = await findDrone(ref);
+async function handleDroneTelemetry(ref, data = {}, { byPk = false } = {}) {
+  data = normalizeReading('drones', data);
+  if (!data) return null;
+  const drone = byPk ? await Drone.findByPk(ref) : await findDrone(ref);
   if (!drone) {
     logger.warn(`IoT: telemetry from unknown drone "${ref}" ignored`);
     return null;
@@ -95,6 +113,8 @@ async function handleDroneTelemetry(ref, data = {}) {
   if (num(data.latencyMs) !== undefined) drone.latencyMs = data.latencyMs;
   drone.lastSeenAt = new Date();
   drone.online = true;
+  // Il watchdog potrebbe aver cambiato il flag dopo la SELECT.
+  drone.changed('online', true);
   await drone.save();
 
   // Storico (drone_data): il modello richiede lat/lng/alt/speed non-null, così
@@ -137,6 +157,11 @@ async function handleDroneTelemetry(ref, data = {}) {
 
 // --- Handler stato drone (online/azione/status) -----------------------------
 async function handleDroneStatus(ref, data = {}) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.status !== undefined && !Drone.rawAttributes.status.values.includes(data.status)) return null;
+  if (data.action !== undefined && !Drone.rawAttributes.action.values.includes(data.action)) return null;
+  if (data.online !== undefined && typeof data.online !== 'boolean') return null;
+  if (!data.status && !data.action && data.online === undefined) return null;
   const drone = await findDrone(ref);
   if (!drone) {
     logger.warn(`IoT: status from unknown drone "${ref}" ignored`);
@@ -144,7 +169,10 @@ async function handleDroneStatus(ref, data = {}) {
   }
   if (data.status) drone.status = data.status;
   if (data.action) drone.action = data.action;
-  if (typeof data.online === 'boolean') drone.online = data.online;
+  if (typeof data.online === 'boolean') {
+    drone.online = data.online;
+    drone.changed('online', true);
+  }
   drone.lastSeenAt = new Date();
   await drone.save();
   realtime.emitDroneUpdate(drone);
@@ -163,8 +191,12 @@ async function checkOfflineDrones(timeoutMs = DRONE_OFFLINE_TIMEOUT_MS) {
   const wentOffline = [];
   for (const drone of stale) {
     if (!drone.lastSeenAt || drone.lastSeenAt > cutoff) continue;
+    // Aggiornamento condizionale: una telemetria più recente vince sulla scansione.
+    const [changed] = await Drone.update({ online: false }, {
+      where: { id: drone.id, online: true, lastSeenAt: drone.lastSeenAt },
+    });
+    if (!changed) continue;
     drone.online = false;
-    await drone.save();
     logger.warn(`IoT: drone ${drone.identifier || drone.id} went offline (no telemetry for >${timeoutMs}ms)`);
     realtime.emitDroneUpdate(drone);
     realtime.emit('drone:offline', { droneId: drone.id, identifier: drone.identifier, lastSeenAt: drone.lastSeenAt });
@@ -176,20 +208,28 @@ async function checkOfflineDrones(timeoutMs = DRONE_OFFLINE_TIMEOUT_MS) {
 // --- Handler ack comando ----------------------------------------------------
 async function handleDroneAck(ref, data = {}) {
   logger.info(`IoT: drone ${ref} ack ${data.command || '?'} -> ${data.result || 'ok'}`);
-  realtime.emit('drone:ack', { droneId: ref, ...data });
+  realtime.emit('drone:ack', { ...data, droneId: ref });
   return true;
 }
 
 // --- Handler telemetria sensore -> eventuale rilevamento incendio -----------
 // Questo è il ponte IoT→incendio→drone: una lettura sopra soglia crea un
 // FireEvent e fa partire il dispatch del drone, riusando fireWorkflowService.
-async function handleSensorTelemetry(ref, data = {}) {
+async function handleSensorTelemetry(ref, data = {}, { monitorOnly = false } = {}) {
+  data = normalizeReading('sensors', data);
+  if (!data) return null;
   const sensor = await Sensor.findByPk(ref);
   if (!sensor) {
     logger.warn(`IoT: telemetry from unknown sensor "${ref}" ignored`);
     return null;
   }
-  realtime.emit('sensor:reading', { sensorId: sensor.id, type: sensor.type, ...data });
+  const id = String(sensor.id);
+  const receivedAt = new Date().toISOString();
+  sensorReadings.delete(id);
+  sensorReadings.set(id, Object.freeze({ data: Object.freeze({ ...data }), receivedAt }));
+  if (sensorReadings.size > MAX_SENSOR_READINGS) sensorReadings.delete(sensorReadings.keys().next().value);
+  realtime.emit('sensor:reading', { ...data, sensorId: sensor.id, type: sensor.type, receivedAt });
+  if (monitorOnly) return { sensor, fire: null };
 
   const hot = sensor.type === 'thermal' && num(data.temperature) > FIRE_TEMP_THRESHOLD;
   const smoky = num(data.smokeLevel) > FIRE_SMOKE_THRESHOLD;
@@ -209,16 +249,19 @@ async function handleSensorTelemetry(ref, data = {}) {
 }
 
 // --- Routing dei messaggi in ingresso --------------------------------------
-async function onMessage(topic, message) {
+async function onMessage(topic, message, packet) {
+  // Gli snapshot retained arrivano anche dopo una lunga disconnessione.
+  if (packet?.retain || !message || message.length > 16384) return;
   const meta = parseTopic(topic);
   if (!meta) return;
   let data;
   try {
     data = JSON.parse(message.toString());
-  } catch (err) {
-    logger.error(`IoT: invalid JSON on ${topic}: ${err.message}`);
+  } catch {
+    logger.warn('IoT: invalid JSON');
     return;
   }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
   if (meta.domain === 'drones') {
     if (meta.kind === 'telemetry') return handleDroneTelemetry(meta.id, data);
     if (meta.kind === 'status') return handleDroneStatus(meta.id, data);
@@ -239,11 +282,18 @@ function sendCommand(ref, command = {}, client = activeClient) {
   const id = droneRefId(ref);
   const topic = topics.droneCommands(id);
   const payload = JSON.stringify({ ...command, ts: Date.now() });
-  if (!client || client.connected === false) {
+  if (!client?.connected || client.disconnecting || client.disconnected) {
     logger.warn(`IoT: no broker — command "${command.type}" for drone ${id} not published`);
     return false;
   }
-  client.publish(topic, payload, { qos: 1 });
+  try {
+    client.publish(topic, payload, { qos: 1 }, (error) => {
+      if (error) logger.warn('IoT: MQTT publish failed');
+    });
+  } catch {
+    logger.warn('IoT: MQTT publish rejected');
+    return false;
+  }
   logger.info(`IoT: command "${command.type}" -> ${topic}`);
   return true;
 }
@@ -277,21 +327,54 @@ function stopOfflineWatchdog() {
 // Il watchdog offline parte SEMPRE (è basato sul DB, non sul client MQTT);
 // la sottoscrizione ai topic parte solo se c'è un client (altrimenti degraded).
 function init(client) {
+  if (client && client === activeClient) return;
+  stop();
   activeClient = client || null;
   startOfflineWatchdog();
-  if (!activeClient) {
-    logger.info('IoT gateway: no MQTT client — degraded (no devices over MQTT)');
-    return;
-  }
+  if (!activeClient) return;
+
+  // MQTT.js è configurato con resubscribe=false. Ogni sessione deve ottenere
+  // un nuovo SUBACK. Una risposta tardiva non può riattivare una sessione chiusa.
   const subs = [topics.droneTelemetry(), topics.droneStatus(), topics.droneAck(), topics.sensorTelemetry()];
-  activeClient.subscribe(subs, (err) => {
-    if (err) logger.error(`IoT gateway subscribe failed: ${err.message}`);
-    else logger.info(`IoT gateway subscribed: ${subs.join(', ')}`);
-  });
-  activeClient.on('message', (topic, message) => {
-    onMessage(topic, message).catch((e) => logger.error(`IoT message error: ${e.message}`));
-  });
-  logger.info('IoT gateway initialized');
+  let generation = 0;
+  function offline() {
+    generation++;
+    subscribed = false;
+  }
+  function subscribe() {
+    offline();
+    const current = generation;
+    try {
+      client.subscribe([...subs], (error, granted) => {
+        if (generation !== current || client !== activeClient) return;
+        subscribed = !error && Array.isArray(granted) &&
+          subs.every(topic => granted.some(item => item.topic === topic && [0, 1, 2].includes(item.qos)));
+        if (!subscribed) logger.warn('IoT: failed to subscribe to all topics');
+      });
+    } catch {
+      logger.warn('IoT: MQTT subscribe rejected');
+    }
+  }
+  const listeners = {
+    connect: subscribe, close: offline, offline, end: offline,
+    error: () => logger.warn('IoT: MQTT connection error'),
+    message: (topic, message, packet) => {
+      onMessage(topic, message, packet).catch(() => logger.error('IoT: message processing failed'));
+    },
+  };
+  for (const [name, handler] of Object.entries(listeners)) client.on(name, handler);
+  detachClient = () => {
+    offline();
+    for (const [name, handler] of Object.entries(listeners)) client.removeListener?.(name, handler);
+  };
+  if (client.connected) subscribe();
+}
+
+function stop() {
+  detachClient?.();
+  detachClient = null;
+  activeClient = null;
+  stopOfflineWatchdog();
 }
 
 function getClient() {
@@ -300,8 +383,8 @@ function getClient() {
 
 // Solo per i test: azzera lo stato del modulo (client + watchdog).
 function _reset() {
-  activeClient = null;
-  stopOfflineWatchdog();
+  stop();
+  sensorReadings.clear();
 }
 
 module.exports = {
@@ -309,6 +392,9 @@ module.exports = {
   parseTopic,
   init,
   getClient,
+  stop,
+  getConnectionStatus,
+  getSensorReading,
   onMessage,
   handleDroneTelemetry,
   handleDroneStatus,

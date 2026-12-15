@@ -8,11 +8,12 @@ const realtime = require('../src/services/realtimeService');
 // in-memory + un client MQTT finto (EventEmitter) per i publish/subscribe.
 function makeClient() {
   const c = new EventEmitter();
+  c.connected = true;
   c.published = [];
   c.subscribed = [];
   c.subscribe = (topics, cb) => {
     c.subscribed.push(...(Array.isArray(topics) ? topics : [topics]));
-    if (cb) cb(null);
+    if (cb) cb(null, topics.map(topic => ({ topic, qos: 0 })));
   };
   c.publish = (topic, payload, opts) => c.published.push({ topic, payload, opts });
   return c;
@@ -42,6 +43,47 @@ describe('iotGateway — topic schema', () => {
 
 describe('iotGateway — comandi verso il drone', () => {
   afterEach(() => iotGateway._reset());
+
+  test('nessun listener duplicato, riconnessione e dismissione del trasporto', () => {
+    const client = makeClient();
+    client.connected = false;
+    iotGateway.init(client);
+    expect(iotGateway.getConnectionStatus()).toEqual({ configured: true, connected: false, subscribed: false });
+    expect(iotGateway.sendCommand('A')).toBe(false);
+    expect(client.published).toHaveLength(0);
+    expect(client.subscribed).toHaveLength(0);
+    client.connected = true;
+    client.emit('connect');
+    iotGateway.init(client);
+    expect(client.listenerCount('message')).toBe(1);
+    expect(client.subscribed).toHaveLength(4);
+    expect(iotGateway.getConnectionStatus().subscribed).toBe(true);
+    client.emit('error', new Error('test'));
+    client.connected = false;
+    client.emit('close');
+    expect(iotGateway.getConnectionStatus().subscribed).toBe(false);
+    client.connected = true;
+    client.emit('connect');
+    expect(client.subscribed).toHaveLength(8);
+    expect(iotGateway.getConnectionStatus().subscribed).toBe(true);
+    iotGateway.init(null);
+    expect(client.listenerCount('message')).toBe(0);
+    expect(client.listenerCount('connect')).toBe(0);
+    expect(iotGateway.getConnectionStatus().connected).toBe(false);
+  });
+
+  test('un SUBACK parziale o tardivo non dichiara pronto il gateway', () => {
+    const client = makeClient();
+    const replies = [];
+    client.subscribe = (topics, cb) => replies.push(qos => cb(null,
+      topics.map((topic, index) => ({ topic, qos: index ? 0 : qos }))));
+    iotGateway.init(client);
+    client.emit('offline');
+    client.emit('connect');
+    replies[1](128);
+    replies[0](0);
+    expect(iotGateway.getConnectionStatus().subscribed).toBe(false);
+  });
 
   test('sendCommand senza broker degrada a no-op (false)', () => {
     iotGateway._reset();
@@ -96,6 +138,56 @@ describe('iotGateway — telemetria & rilevamento (DB in-memory)', () => {
     await FireEvent.destroy({ where: {} });
     await DroneData.destroy({ where: {} });
     iotGateway._reset();
+  });
+
+  test('il trasporto HTTP usa la PK anche con identifier numerici sovrapposti', async () => {
+    const first = await Drone.create({ model: 'PK', identifier: 'PK-1' });
+    const second = await Drone.create({ model: 'Identifier', identifier: String(first.id) });
+    await iotGateway.handleDroneTelemetry(first.id, { batteryLevel: 42 }, { byPk: true });
+    expect((await first.reload()).batteryLevel).toBe(42);
+    expect((await second.reload()).online).toBe(false);
+  });
+
+  test('pacchetti retained o malformati non risvegliano dispositivi inattivi', async () => {
+    const drone = await Drone.create({ model: 'Test', identifier: 'UNKNOWN-STATUS' });
+    const path = 'drones/UNKNOWN-STATUS/';
+    await iotGateway.onMessage(path + 'telemetry', '{"batteryLevel":10}', { retain: true });
+    await iotGateway.onMessage(path + 'telemetry', '{"latitude":1000,"longitude":40}');
+    await iotGateway.onMessage(path + 'telemetry', 'null');
+    await iotGateway.onMessage(path + 'status', '{"online":true,"action":"unknown"}');
+    expect((await drone.reload()).online).toBe(false);
+    await iotGateway.onMessage(path + 'status', '{"online":true,"action":"patrol"}');
+    expect((await drone.reload()).online).toBe(true);
+  });
+
+  test('il monitoraggio sensori filtra identità e non avvia il workflow', async () => {
+    const sensor = await Sensor.create({ name: 'S', type: 'thermal', location: area.location, AreaId: area.id });
+    const spy = jest.spyOn(realtime, 'emit');
+    const payload = { temperature: 95, sensorId: 0, type: 'gas' };
+    const result = await iotGateway.handleSensorTelemetry(sensor.id, payload, { monitorOnly: true });
+    expect(result.fire).toBeNull();
+    expect(await FireEvent.count()).toBe(0);
+    expect(spy).toHaveBeenCalledWith('sensor:reading', expect.objectContaining({
+      sensorId: sensor.id, type: 'thermal', temperature: 95,
+    }));
+    spy.mockRestore();
+    await iotGateway.handleSensorTelemetry(sensor.id, { temperature: null });
+    expect(iotGateway.getSensorReading(String(sensor.id))).toEqual({
+      data: { temperature: 95 }, receivedAt: expect.any(String),
+    });
+    iotGateway._reset();
+    expect(iotGateway.getSensorReading(sensor.id)).toBeNull();
+  });
+
+  test('un nuovo messaggio tra SELECT e UPDATE protegge dal watchdog', async () => {
+    const drone = await Drone.create({ model: 'Test', identifier: 'Race', online: true,
+      lastSeenAt: new Date(Date.now() - 60000) });
+    const previous = await Drone.findByPk(drone.id);
+    await iotGateway.handleDroneTelemetry('Race', { batteryLevel: 70 });
+    const spy = jest.spyOn(Drone, 'findAll').mockResolvedValueOnce([previous]);
+    expect(await iotGateway.checkOfflineDrones()).toEqual([]);
+    spy.mockRestore();
+    expect((await drone.reload()).online).toBe(true);
   });
 
   test('handleDroneTelemetry aggiorna lo snapshot live ed emette drone:update', async () => {

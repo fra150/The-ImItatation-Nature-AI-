@@ -169,25 +169,28 @@ function initBackgroundServices() {
   // Il training TensorFlow all'avvio è stato rimosso: addestrava un modello
   // su dati casuali a ogni boot, senza alcun uso nel prodotto. Il modello di
   // classificazione vera vive in src/services/classificationService/.
+  const iotGateway = require('./services/iotGateway');
+  app.locals.iotGateway = iotGateway;
   if (process.env.MQTT_BROKER_URL) {
     try {
       const mqtt = require('mqtt');
-      const iotGateway = require('./services/iotGateway');
       const client = mqtt.connect(process.env.MQTT_BROKER_URL, {
+        resubscribe: false,
         reconnectPeriod: 10000,
         connectTimeout: 30000,
       });
       iotGateway.init(client); // sottoscrive telemetria droni/sensori + comandi
       app.locals.mqttClient = client;
-      app.locals.iotGateway = iotGateway;
       logger.info('IoT gateway (MQTT) initialized and attached to app.locals');
-    } catch (mqttError) {
-      logger.warn(`IoT gateway not available (non-blocking): ${mqttError.message}`);
+    } catch {
+      iotGateway.init(null);
+      logger.warn('IoT gateway not available (non-blocking)');
+
     }
   } else {
     // Degradazione con grazia: il gateway resta in modalità "no broker" (i
     // publish dei comandi sono no-op che ritornano false). L'app gira lo stesso.
-    require('./services/iotGateway').init(null);
+    iotGateway.init(null);
     logger.info('MQTT broker not configured — IoT gateway in degraded mode');
   }
 }
@@ -224,12 +227,14 @@ function installGracefulShutdown(server) {
       logger.warn(`Socket.io close failed: ${error.message}`);
     }
 
+    app.locals.iotGateway?.stop();
     const mqttClient = app.locals.mqttClient;
     if (mqttClient && typeof mqttClient.end === 'function') {
       try {
+        mqttClient.on('error', () => logger.warn('MQTT shutdown error'));
         mqttClient.end(true);
-      } catch (error) {
-        logger.warn(`MQTT close failed: ${error.message}`);
+      } catch {
+        logger.warn('MQTT close failed');
       }
     }
 

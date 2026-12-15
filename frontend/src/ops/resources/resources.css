@@ -178,6 +178,7 @@
   .ops-res-panel td[data-label="Azioni"]::before { display: none; }
 }
 @media (max-width: 520px) {
+  .ops-page:has(.ops-res-panel) .ops-tabs { display: grid; grid-template-columns: 1fr 1fr; }
   .ops-page:has(.ops-res-panel) .ops-tab { padding: 10px 8px; gap: 5px; flex: auto; justify-content: center; }
   .ops-res-panel .ops-card-head .ops-actions { width: 100%; }
   .ops-res-panel .ops-card-head .ops-actions .ops-btn { flex: auto; padding-inline: 8px; }

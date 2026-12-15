@@ -1,0 +1,55 @@
+.device-sources, .device-values, .device-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+.device-sources > div, .device-row, .device-stream h2, .device-log {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.device-sources > div {
+  padding: 18px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: var(--ops-radius);
+  font-weight: 650;
+}
+.device-sources svg, .device-row svg {
+  color: var(--accent);
+  background: var(--ops-ok-soft);
+  border-radius: 12px;
+  width: 40px;
+  height: 40px;
+  padding: 9px;
+}
+.device-sources > div:nth-child(2) svg { background: var(--ops-info-soft); color: var(--ops-info); }
+.device-sources > div:last-child svg { background: #f0ebff; color: #7046ad; }
+.device-stream h2 svg { color: var(--accent); }
+.device-settings { align-items: end; }
+.device-settings .ops-field, .device-log { font-size: 13px; font-weight: 560; }
+.device-settings .ops-btn { min-height: 40px; }
+.device-stream p { margin: 0; font-size: 13px; }
+.device-values { grid-template-columns: repeat(auto-fit,minmax(min(100%,132px),1fr)); }
+.device-values > div { background: var(--panel-2); padding: 14px; border-radius: 12px; }
+.device-values strong { display: block; margin-top: 5px; font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.device-row small, .device-row code, .device-sources small, .device-stream small {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.device-row { padding-top: 14px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.device-row > div:last-child { margin-left: auto; text-align: right; font-size: 13px; }
+.device-log { flex-wrap: wrap; }
+.device-log time { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }
+@container resources (max-width: 580px) {
+  .device-row { display: grid; grid-template-columns: 40px minmax(0,1fr); gap: 6px 10px; }
+  .device-row > div:last-child { grid-column: 2; text-align: left; margin: 0; }
+  .device-sources { grid-template-columns: 1fr; gap: 7px; }
+  .device-sources > div { padding: 10px 12px; }
+  .device-settings { grid-template-columns: 1fr; }
+  .device-values { grid-template-columns: 1fr 1fr; }
+}

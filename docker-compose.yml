@@ -31,7 +31,7 @@ services:
     image: eclipse-mosquitto:2
     restart: unless-stopped
     ports:
-      - "${MQTT_PORT:-1883}:1883"
+      - "127.0.0.1:${MQTT_PORT:-1883}:1883"
     volumes:
       # Dev: listener 1883, anonimo. In produzione usare TLS (8883) + ACL e
       # disabilitare allow_anonymous (vedi docs/DEPLOYMENT.md).
@@ -68,6 +68,7 @@ services:
       DB_REQUIRED: "true"
       JWT_SECRET: ${JWT_SECRET:-change-me-before-production}
       MQTT_BROKER_URL: mqtt://mosquitto:1883
+      DEVICE_BRIDGE_ENABLED: "${DEVICE_BRIDGE_ENABLED:-false}"
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       TRUST_PROXY: "${TRUST_PROXY:-false}"
       FORCE_HTTPS: "${FORCE_HTTPS:-false}"

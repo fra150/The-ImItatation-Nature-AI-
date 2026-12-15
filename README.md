@@ -32,6 +32,7 @@ Everything below is backed by an automated suite (`npm test`: **31 suites, 220 t
 - **Google Earth Engine — live**: 5 endpoints serve real satellite imagery from a service account: forest-change detection (Hansen dataset), ERA5 temperature, RTMA wind, and supervised/unsupervised land-cover classification.
 - **Fire → drone dispatch pipeline**: detecting a fire (`POST /api/fire-events/detect`, or automatically from a sensor reading over threshold) creates a `FireEvent` and dispatches the nearest *available* drone by real GPS distance. Releasing the extinguishing agent closes the loop.
 - **Real-time (Socket.io, JWT-protected)**: dashboard updates for drone telemetry, fires, dispatches and resolutions. Socket.io uses the same CORS allowlist as HTTP.
+- **[Device connections](docs/DEVICE_CONNECTIONS.md)**: open Risorse → Connessioni for simulated drone and sensor readings. Run `npm run drill:devices` for an isolated MQTT round trip. BLE, USB serial and read-only MAVLink adapters are hardware-untested and disabled by default.
 - **IoT / MQTT gateway**: hardware-agnostic devices (`drones/{id}/{telemetry,status,ack,commands}`, `sensors/{id}/telemetry`); the gateway degrades gracefully without a broker.
 - **Connection health**: RSSI/link-quality/latency tracking, an offline watchdog, and weak-signal alerts.
 - **A virtual drone (SITL)**: `scripts/virtualDrone.js` speaks the same MQTT protocol a physical drone will — simulated flight, GPS waypoints, battery drain, return-to-home and link physics.
@@ -134,7 +135,7 @@ Full instructions: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/RUNBOOK.md
 ## Limitations & Honest Status
 
 - **Demo-ready, pilot-ready only after field validation.** The repo now has the P0 engineering pieces (Postgres/migrations, cookie auth, security headers, observability, backups, E2E), but a real pilot still needs hardware, a client, legal agreements, a pen test and staging. The full gap matrix is in [`docs/PILOT_READINESS.md`](docs/PILOT_READINESS.md).
-- **No physical drone hardware is wired up.** MQTT, telemetry, dispatch and ACK handling are generic; a DJI Cloud API or MAVLink/Pixhawk bridge still has to be implemented and certified. No geofencing/failsafe hardware integration.
+- **No physical drone hardware is wired up.** MQTT, telemetry, dispatch and ACK handling are generic; the read-only MAVLink adapter has only been exercised with simulated frames. DJI Cloud API integration and hardware validation remain open. No geofencing/failsafe hardware integration.
 - **Video feed is not live.** The endpoint returns a placeholder URL; RTSP-to-WebRTC is not implemented.
 - **Fire lifecycle is intentionally simplified**: any successful extinguishing-agent release on an assigned drone closes the fire. It is not a fire-physics simulation.
 - **Single-tenant.** RBAC exists, but there is no organization/tenant isolation, billing, SSO/MFA or admin console.

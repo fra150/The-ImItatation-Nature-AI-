@@ -26,6 +26,7 @@ const env = {
   PORT: process.env.PORT || '3001',
   // Esplicitamente vuoto: niente broker MQTT nei test.
   MQTT_BROKER_URL: '',
+  DEVICE_BRIDGE_ENABLED: 'false',
 };
 
 function runNode(args) {

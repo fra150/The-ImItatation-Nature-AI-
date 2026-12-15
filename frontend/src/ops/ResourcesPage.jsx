@@ -1,14 +1,16 @@
-import { MapPinned, RadioTower, Users } from 'lucide-react';
+import { MapPinned, RadioTower, Users, Plug } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth';
 import useRealtimeRefresh from './useRealtimeRefresh';
+import ConnectionsPanel from './resources/ConnectionsPanel';
 import AreasPanel from './resources/AreasPanel';
 import SensorsPanel from './resources/SensorsPanel';
 import UsersPanel from './resources/UsersPanel';
 import './resources/resources.css';
 
 const BASE_TABS = [
+  { key: 'connections', icon: Plug, label: 'Connessioni' },
   { key: 'areas', icon: MapPinned, label: 'Aree' },
   { key: 'sensors', icon: RadioTower, label: 'Sensori' },
 ];
@@ -20,12 +22,12 @@ export default function ResourcesPage() {
   const canMutate = isAdmin || role === 'operator';
 
   const [params, setParams] = useSearchParams();
-  const tab = ['sensors', 'users'].includes(params.get('tab')) ? params.get('tab') : 'areas';
+  const tab = ['sensors', 'users', 'connections'].includes(params.get('tab')) ? params.get('tab') : 'areas';
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Aree e sensori possono cambiare durante un'operazione: ricarica la tab
   // attiva quando la console riceve eventi operativi.
-  useRealtimeRefresh(() => setRefreshKey((value) => value + 1));
+  useRealtimeRefresh(() => { if (tab !== 'connections') setRefreshKey(value => value + 1); });
 
   useEffect(() => {
     if (!isAdmin && tab === 'users') setParams({}, { replace: true });
@@ -68,6 +70,7 @@ export default function ResourcesPage() {
         id={`resources-panel-${activeTab}`}
         aria-labelledby={`resources-tab-${activeTab}`}
       >
+        {activeTab === 'connections' && <ConnectionsPanel canMutate={canMutate} refreshKey={refreshKey} />}
         {activeTab === 'areas' ? (
           <AreasPanel canMutate={canMutate} refreshKey={refreshKey} />
         ) : null}
