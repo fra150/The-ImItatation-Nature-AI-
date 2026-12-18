@@ -32,8 +32,14 @@ docs
 assets
 errori+combined
 filemd
+security
+docker
 *.md
 !migrations/README.md
 Dockerfile
 .dockerignore
 docker-compose.yml
+.release
+sbom.cdx.json
+audit-report*.json
+trivy-*.txt

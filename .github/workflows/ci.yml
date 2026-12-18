@@ -6,10 +6,18 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     env:
       JWT_SECRET: test-secret
@@ -19,10 +27,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
 
       - name: Install backend dependencies
@@ -32,33 +40,35 @@ jobs:
         run: npm run lint
 
       - name: Run backend tests (Jest + Supertest, SQLite in-memory)
-        run: npm test
+        run: npm test -- --runInBand --detectOpenHandles
 
   frontend:
-    name: Frontend build
+    name: Frontend tests and build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: frontend
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
-        working-directory: frontend
         run: npm ci
 
-      - name: Frontend unit tests
-        working-directory: frontend
+      - name: Frontend unit tests (node:test)
         run: node --test tests/*.mjs
 
       - name: Build frontend (Vite)
-        working-directory: frontend
         run: npm run build
 
   e2e:
@@ -73,7 +83,7 @@ jobs:
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -115,4 +125,99 @@ jobs:
           name: playwright-test-results
           path: frontend/test-results
           retention-days: 7
+          if-no-files-found: ignore
+
+  supply-chain:
+    name: Supply chain and container checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Audit backend dependencies against policy
+        run: npm run audit:policy -- --output audit-report-root.json
+
+      - name: Audit frontend dependencies against policy
+        if: always()
+        run: npm run audit:policy:frontend -- --output audit-report-frontend.json
+
+      - name: Generate CycloneDX SBOM
+        if: always()
+        run: npm run sbom -- --quiet
+
+      - name: Validate Compose files
+        if: always()
+        env:
+          DRILL_TLS_DIR: /tmp/nature-tls
+          COMPOSE_PROFILES: ui
+          POSTGRES_PASSWORD: ci-placeholder-password
+          JWT_SECRET: ci-placeholder-jwt-secret-with-at-least-32-chars
+          BACKEND_IMAGE: example.invalid/nature-backend:ci
+          FRONTEND_IMAGE: example.invalid/nature-frontend:ci
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker/staging.yml config --quiet
+          docker compose -f docker-compose.yml -f docker/staging-host.yml config --quiet
+
+      - name: Build backend image
+        if: always()
+        run: docker build -t nature-backend:ci .
+
+      - name: Build frontend image
+        if: always()
+        run: docker build --build-arg VITE_API_URL=https://api.example.invalid -t nature-frontend:ci frontend
+
+      - name: Scan backend image with Trivy (report only)
+        if: always()
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: nature-backend:ci
+          format: table
+          exit-code: '0'
+          ignore-unfixed: true
+          output: trivy-backend.txt
+
+      - name: Scan frontend image with Trivy (report only)
+        if: always()
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: nature-frontend:ci
+          format: table
+          exit-code: '0'
+          ignore-unfixed: true
+          output: trivy-frontend.txt
+
+      - name: Upload supply-chain reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supply-chain-reports
+          path: |
+            audit-report-root.json
+            audit-report-frontend.json
+            sbom.cdx.json
+            trivy-backend.txt
+            trivy-frontend.txt
+          retention-days: 14
           if-no-files-found: ignore

@@ -15,6 +15,17 @@ const getAuditLogs = async (req, res, next) => {
   }
 };
 
+// Verifica di integrità dell'intera catena hash (admin-only via mount).
+const verifyAuditLogs = async (_req, res, next) => {
+  try {
+    const result = await auditService.verifyChain();
+    return res.status(200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+};
+
 module.exports = {
   getAuditLogs,
+  verifyAuditLogs,
 };

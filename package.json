@@ -14,6 +14,12 @@
     "drill:staging": "node scripts/staging-drill.js",
     "drill:restore": "node scripts/restore-drill.js",
     "drill:backup": "node scripts/backup-offsite-drill.js",
+    "audit:policy": "node scripts/audit-policy.js --scope root",
+    "audit:policy:frontend": "node scripts/audit-policy.js --scope frontend",
+    "sbom": "node scripts/sbom.js",
+    "smoke": "node scripts/smoke-test.js",
+    "load": "node scripts/load-test.js",
+    "retention": "node scripts/retention.js",
     "broker": "docker run --rm -p 127.0.0.1:1883:1883 eclipse-mosquitto sh -c \"printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/m.conf && mosquitto -c /tmp/m.conf\"",
     "drone:sim": "node scripts/virtualDrone.js",
     "test": "jest --forceExit",
@@ -21,7 +27,10 @@
     "lint": "eslint src scripts tests migrations frontend/src frontend/e2e frontend/tests frontend/*.js eslint.config.cjs"
   },
   "engines": {
-    "node": ">=20.17.0"
+    "node": ">=22.9.0"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   },
   "keywords": [
     "the",

@@ -1,6 +1,6 @@
 # Backup cifrato su volume remoto
 
-La prova locale si avvia dalla radice con Node 20+, dipendenze installate e GnuPG.
+La prova locale si avvia dalla radice con Node >=22.9.0, dipendenze installate e GnuPG.
 
 ```sh
 node scripts/backup-offsite-drill.js

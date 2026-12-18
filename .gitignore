@@ -80,6 +80,8 @@ filemd/
 .env.test.local
 .env.production.local
 .env.local
+.env.production
+.env.staging
 
 # Secrets / service-account keys — MAI committare (repo pubblico)
 secrets/
@@ -183,3 +185,9 @@ backups/
 frontend/e2e/.tmp/
 frontend/playwright-report/
 frontend/test-results/
+
+# Artefatti supply-chain/staging generati localmente
+sbom.cdx.json
+audit-report*.json
+trivy-*.txt
+.release/

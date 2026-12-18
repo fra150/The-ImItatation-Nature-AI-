@@ -55,6 +55,17 @@ AuditLog.init(
       type: DataTypes.STRING,
       allowNull: true,
     },
+    // Catena di integrità: ogni riga contiene l'hash della precedente e il
+    // proprio hash (campi, attore, dettaglio + prevHash). Le righe legacy
+    // precedenti alla migrazione possono avere entrambi i campi null.
+    prevHash: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+    },
+    entryHash: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+    },
     // createdAt è aggiunto da Sequelize (timestamps sotto); updatedAt è
     // disattivato perché un log di audit non si modifica mai.
   },

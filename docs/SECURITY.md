@@ -3,13 +3,19 @@
 Questo documento descrive l'hardening HTTP implementato in
 `src/middleware/security.js`, il redirect HTTPS (`src/middleware/httpsRedirect.js`),
 il token CSRF double-submit (`src/middleware/csrf.js`) e il trasporto del
-refresh token in cookie HttpOnly (`src/utils/authCookie.js`). L'autorizzazione
-(RBAC) resta nei middleware `auth`/`rbac`.
+refresh token in cookie HttpOnly (`src/utils/authCookie.js`). Copre inoltre la
+validazione fail-fast della configurazione di produzione
+(`src/config/productionConfig.js`), header/CSP e PWA del frontend, l'integrità
+del registro di audit e la supply chain (SBOM, audit policy, Dependabot).
+L'autorizzazione (RBAC) resta nei middleware `auth`/`rbac`.
 
 Stato: middleware e cookie montati in `src/app.js` e coperti da
 `tests/security.test.js`, `tests/httpHardening.test.js`,
 `tests/authCookie.test.js`, `tests/csrf.test.js` e
-`tests/httpsRedirect.test.js`.
+`tests/httpsRedirect.test.js`; fail-fast in `tests/productionConfig.test.js`;
+catena audit in `tests/auditLog.test.js` e `tests/migrations.test.js`;
+frontend PWA in `frontend/tests/pwa-*.test.mjs` e nella verifica di build
+`frontend/scripts/verify-pwa-build.mjs`.
 
 ## Cosa è implementato
 
@@ -175,6 +181,37 @@ CSRF protegge dalle richieste cross-site, non dall'XSS.
 - Resta valida la nota: CORS e cookie non sostituiscono un WAF, un token CSRF
   esplicito o un pen test.
 
+## Configurazione fail-fast in produzione
+
+`src/config/productionConfig.js` viene invocato da
+`src/config/environment.js` **solo quando `NODE_ENV=production`** (in sviluppo e
+test resta invariato). Se la configurazione non è valida l'avvio fallisce con
+un errore `INVALID_PRODUCTION_CONFIG` (con `details`) invece di partire con
+segreti deboli o segnaposto. Controlli bloccanti:
+
+- `JWT_SECRET` obbligatorio, almeno 32 caratteri, non riconducibile a
+  segnaposto (`change-me...`, `test-secret`, `dev-secret`, `e2e-secret`, ...).
+- Con dialetto PostgreSQL/MySQL: `DATABASE_URL` valido con password non
+  segnaposto, oppure `DB_PASS` obbligatoria e non segnaposto (`change-me...`,
+  `password`, `postgres`, `imitation`, ...). Anche `POSTGRES_PASSWORD`, se
+  impostata, non può essere un segnaposto (in Compose è mappata su `DB_PASS`
+  del backend).
+- `AUTH_COOKIE_SECURE=false` è rifiutato: il refresh cookie deve viaggiare solo
+  su HTTPS in produzione.
+- `METRICS_TOKEN`, se impostata, deve avere almeno 16 caratteri.
+
+Warning non bloccanti (stampati su console all'avvio): `DB_DIALECT=sqlite` in
+produzione e `CORS_ORIGINS` contenente origin HTTP/localhost. Il template di
+riferimento è [`.env.production.example`](../.env.production.example), che
+contiene apposta valori segnaposto: l'avvio fallisce finché non vengono
+sostituiti con segreti reali.
+
+La validazione copre solo la configurazione applicativa: non verifica
+certificati TLS, storage segreti/KMS, permessi dei file né raggiungibilità del
+DB (per quello impostare `DB_REQUIRED=true`, che fa fallire il boot se il DB non
+risponde). La rotazione dei segreti resta un processo operativo manuale da
+pianificare.
+
 ## Variabili d'ambiente
 
 | Variabile | Default | Significato |
@@ -186,6 +223,8 @@ CSRF protegge dalle richieste cross-site, non dall'XSS.
 | `HTTPS_REDIRECT_INCLUDE_HEALTH` | `false` | `true` → redirect anche `/health*` (solo se i probe seguono i redirect). |
 | `CSRF_COOKIE_NAME` | `csrf_token` | Nome del cookie double-submit (leggibile da JS). |
 | `CSRF_HEADER_NAME` | `X-CSRF-Token` | Header richiesto sulle mutazioni cookie-authenticated. |
+| `METRICS_ENABLED` | `true` | `false` disabilita `/metrics` (404). |
+| `METRICS_TOKEN` | non impostata | Se impostata (minimo 16 caratteri in produzione) `/metrics` richiede `Authorization: Bearer <token>` o `X-Metrics-Token`; tenere l'endpoint su rete interna/VPN. |
 
 Queste variabili sono già presenti in `.env.example`:
 
@@ -204,6 +243,161 @@ ENABLE_HSTS=false
 Socket.io usa la stessa allowlist: `realtimeService.initRealtime` chiama
 `buildCorsOptions()` (niente più default `'*'`). L'handshake JWT resta
 obbligatorio e indipendente dal CORS.
+
+## Header di sicurezza, CSP e PWA del frontend
+
+Il container frontend (`frontend/nginx.conf` +
+`frontend/nginx-security-headers.conf`, copiato nell'immagine come
+`/etc/nginx/snippets/security-headers.conf`) serve la SPA con:
+
+| Header | Valore |
+| --- | --- |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=()` |
+| `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains` (emesso dal container; in staging può essere terminato dal gateway) |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://earthengine.googleapis.com; font-src 'self' data:; connect-src 'self' https: wss: http://localhost:3001 http://127.0.0.1:3001 ws://localhost:3001 ws://127.0.0.1:3001; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` |
+
+Note operative:
+
+- Gli header sono ripetuti nei blocchi `location` che definiscono
+  `add_header`, perché nginx non eredita gli header del server quando un blocco
+  figlio aggiunge header propri.
+- `/sw.js` è servito con `Cache-Control: no-cache, no-store, must-revalidate` e
+  `Service-Worker-Allowed: /`; `/manifest.webmanifest` con MIME
+  `application/manifest+json` e cache breve; `/assets/` con cache immutabile a
+  1 anno; `/icons/` con cache 1 giorno; `/index.html` e il fallback SPA con
+  `Cache-Control: no-cache`.
+- `style-src` concede `'unsafe-inline'` per gli stili inline usati da
+  React/Leaflet: la CSP non è quindi una garanzia contro XSS basato su stili
+  inline, anche se `script-src 'self'` blocca script inline/esterni.
+  `connect-src` consente `https:`/`wss:` e i default locali del compose: per
+  produzione conviene restringerlo alle sole origini API (aggiornare sia
+  `VITE_API_URL` sia la CSP).
+- Un deployment che non usi il container `frontend` (es. altro reverse proxy)
+  deve replicare header, CSP, MIME e cache policy: senza di essi il frontend
+  perde le protezioni descritte.
+
+### PWA: app-shell offline, non offline-first dei dati
+
+- La build di produzione genera `frontend/dist/manifest.webmanifest`,
+  `icons/*` e `dist/sw.js` con `BUILD_ID` versione e lista `PRECACHE` iniettati
+  da Vite (`frontend/vite.config.js`). `frontend/scripts/verify-pwa-build.mjs`
+  fallisce la build se il service worker o gli asset PWA non sono coerenti.
+- La registrazione (`frontend/src/pwa/register.js`) avviene **solo** con
+  `import.meta.env.PROD`, in contesto sicuro (HTTPS o localhost), con
+  `updateViaCache: 'none'` e single-flight; ogni errore è assorbito. In
+  sviluppo/E2E il service worker non viene registrato.
+- Il service worker (`frontend/src/pwa/sw.js`) gestisce solo richieste `GET`
+  same-origin e **esclude** `/api`, `/auth`, `/sensors`, `/drones`, `/gemini`,
+  `/health`, `/socket.io`, `/metrics` e `/sw.js`; ignora richieste con
+  `Authorization` o `Range`. Le richieste non-GET vanno direttamente alla rete.
+- Navigazione: network-first con timeout 4 s; la risposta viene messa in cache
+  solo se `ok`, same-origin (`basic`), non redirect e senza `no-store`; in caso
+  di rete assente usa la shell `/index.html` già in cache. Asset shell
+  (`/assets/`, `/icons/`, `/manifest.webmanifest`) in cache-first.
+- `install` non chiama `skipWaiting()` (un tab aperto non deve ricevere chunk
+  nuovi con un index vecchio); `activate` elimina le cache `nature-shell-*`
+  vecchie. Non esistono cache di risposte API/auth né code offline di mutazioni
+  o di sessione: **offline funziona solo l'app-shell, non i dati**.
+- Il refresh token resta nel cookie HttpOnly e l'access token in memoria; il
+  service worker non li intercetta né li memorizza. Limite residuo: la cache
+  contiene solo asset pubblici, ma va protetta da eventuali XSS della stessa
+  origine; su HTTP (senza TLS) il service worker non viene registrato.
+
+## Integrità del registro di audit
+
+Implementazione: `src/utils/auditChain.js`, `src/services/auditService.js`,
+`src/models/auditLog.js`, migrazione
+`migrations/20261218000000-audit-chain.js`, endpoint
+`GET /api/audit/verify` (`src/routes/auditRoutes.js` +
+`src/controllers/auditController.js`, montato in `src/app.js` sotto
+`/api/audit` con `auth` + `requireRole('admin')`).
+
+- Ogni riga di `audit_logs` ha `prevHash` ed `entryHash` (`STRING(64)`,
+  nullable per compatibilità con righe legacy). `GENESIS_HASH` è composto da 64
+  zeri. `entryHash` è lo SHA-256 esadecimale del JSON canonico (chiavi ordinate
+  ricorsivamente) di `{ prevHash, actorId, actorUsername, actorRole, action,
+  entity, entityId, detail, ip, userAgent }`, con normalizzazione dei tipi
+  (interi, stringhe, `detail` JSON canonico). `createdAt` non entra nell'hash.
+- `auditService.record()` resta **best-effort**: non lancia mai, logga un
+  warning e incrementa `nature_audit_writes_total{result="error"}` se il DB
+  fallisce; l'operazione principale prosegue. In caso di successo la scrittura
+  avviene in una transazione (`writeTransaction`) e incrementa
+  `nature_audit_writes_total{result="ok"}`.
+- Le scritture sono serializzate **in-process** da una promise queue
+  (`enqueueChainWrite`), poi leggono l'ultimo `entryHash` e creano la riga nella
+  stessa transazione: record concorrenti nello stesso processo non creano fork
+  (coperto da `tests/auditLog.test.js`).
+- La migrazione aggiunge le colonne e calcola gli hash delle righe esistenti in
+  ordine di `id` crescente, in transazione; le righe legacy senza hash restano
+  possibili dove la migrazione non è ancora stata eseguita.
+- `verifyChain()` percorre le righe in ordine di `id` a lotti: accetta righe
+  legacy (`prevHash`/`entryHash` entrambi null) solo **prima** dell'inizio della
+  catena; rifiuta hash mancante dopo l'inizio (`missing_hash`), hash incompleto
+  (`incomplete_hash`), `prevHash` diverso dall'hash precedente
+  (`previous_hash_mismatch`) o contenuto alterato (`entry_hash_mismatch`).
+  Restituisce `{ valid, checked, legacyRows, headHash, brokenAtId, reason,
+  algorithm: "sha256", checkedAt }` e aggiorna le metriche
+  `nature_audit_chain_valid`, `nature_audit_chain_entries` e
+  `nature_audit_chain_failures_total`.
+- `GET /api/audit/verify` è accessibile solo agli admin; `GET /api/audit` resta
+  la lettura paginata. I test coprono catena, concorrenza, alterazioni,
+  cancellazioni intermedie, righe legacy ed endpoint.
+
+Limiti dichiarati: la catena è una difesa **applicativa** contro modifiche
+accidentali o parziali, non una garanzia WORM. Un amministratore del DB può
+riscrivere l'intera catena, cancellare la coda (l'ultima riga non ha successori
+che la referenzino) o alterare `entryHash`/`prevHash` e ricalcolare gli hash;
+mancano ancoraggio esterno (export firmato, storage immutabile, SIEM), firma
+HMAC con chiave esterna, retention/policy di conservazione, verifica schedulata
+e alerting. La serializzazione è solo in-process: con più repliche/processi
+serve un lock o vincolo a livello DB. Inoltre `record()` non blocca l'operazione
+principale, quindi un errore DB può lasciare un buco di audit (visibile nei log
+e nella metrica `result="error"`).
+
+## Supply chain e dipendenze
+
+- **Audit policy versionata** — `security/audit-policy.json` +
+  `scripts/audit-policy.js`, eseguiti da `npm run audit:policy` (root) e
+  `npm run audit:policy:frontend`. Confrontano `npm audit --omit=dev --json`
+  con la allowlist e falliscono (fail-closed) su voci scadute, advisory non
+  elencati, severità superiore a `maxSeverity`, metadati incoerenti o scope
+  mancante.
+  - Root: 1 pacchetto in allowlist, `tar` (`high`, 22 advisory GHSA elencati),
+    dipendenza transitiva della toolchain `node-gyp` di `sqlite3@6.0.1`; non è
+    usato a runtime dall'app. L'override `tar@8` richiede Node >=22 con API
+    incompatibile con `node-gyp@12` usato da `sqlite3@6.0.1`, quindi non è
+    applicato; scadenza allowlist **2027-03-31**, da rivalutare quando
+    `sqlite3`/`node-gyp` supporteranno `tar@8` o si migrerà il driver SQLite.
+    `overrides.uuid = ^11.1.1` è applicato; non usare `npm audit fix --force`.
+  - Frontend: 0 pacchetti vulnerabili, allowlist vuota.
+  - Limite: `npm audit --omit=dev` copre le dipendenze di produzione, non tutta
+    la toolchain di sviluppo; la allowlist è temporanea e ha una scadenza.
+- **SBOM CycloneDX 1.5** — `scripts/sbom.js` (`npm run sbom -- --quiet`) legge i
+  lockfile root e frontend, produce componenti univoci per `name@version` con
+  proprietà `nature:scope:<lockfile>`, `purl`, licenze, hash SRI/hex, URL
+  risolti e serial UUID v5 deterministico. Genera `sbom.cdx.json` (gitignored;
+  in CI è caricato come artifact). È un inventario dei lockfile, non
+  un'attestazione di build/provenance firmata né una verifica runtime.
+- **Dependabot** — `.github/dependabot.yml` (settimanale) copre npm root
+  (gruppi produzione/sviluppo), npm frontend (gruppi produzione/sviluppo),
+  GitHub Actions e Docker root/frontend.
+- **CI `supply-chain`** — `.github/workflows/ci.yml` esegue audit policy
+  root/frontend, SBOM, validazione Compose (base, staging, staging-host), build
+  immagini backend/frontend e scansione Trivy delle immagini con
+  `aquasecurity/trivy-action@0.28.0`, `format: table`, `exit-code: 0`,
+  `ignore-unfixed: true`, `continue-on-error: true`. Gli output
+  `trivy-backend.txt`/`trivy-frontend.txt` insieme a report audit e SBOM sono
+  caricati come artifact `supply-chain-reports` (14 giorni) anche in caso di
+  fallimento. Trivy è **report-only**: non blocca la pipeline finché non viene
+  definita una policy sulle severità.
+- Limiti: nessun pen test indipendente, nessuna firma/attestazione delle
+  immagini, nessuna verifica di licenze automatica né secret scanning
+  configurato; la CI cloud non è stata eseguita da questa macchina (evidenza
+  locale). Dettagli in [`docs/CI.md`](./CI.md).
 
 ## Integrazione in `src/app.js` (fatta)
 
@@ -240,11 +434,16 @@ Punti operativi:
 ```powershell
 npx jest tests/security.test.js tests/httpHardening.test.js `
   tests/authCookie.test.js tests/csrf.test.js tests/httpsRedirect.test.js `
+  tests/productionConfig.test.js tests/auditLog.test.js tests/migrations.test.js `
   --forceExit --runInBand
+cd frontend
+node --test tests/pwa-assets.test.mjs tests/pwa-registration.test.mjs `
+  tests/pwa-service-worker.test.mjs
+npm run build   # esegue anche scripts/verify-pwa-build.mjs
 ```
 
-I test costruiscono mini-app Express indipendenti da `src/app.js` (nessun DB,
-nessun servizio in background) e verificano:
+I test backend costruiscono mini-app Express indipendenti da `src/app.js`
+(nessun DB, nessun servizio in background) e verificano:
 
 - header Helmet e CSP restrittiva;
 - assenza di `X-Powered-By`;
@@ -258,7 +457,16 @@ nessun servizio in background) e verificano:
   `maxAge`, `optionsSuccessStatus`);
 - 308 http→https, probe esclusi/inclusi, `X-Forwarded-Proto`;
 - CSRF: emissione cookie/token, 403 senza token o con token errato, confronto
-  timing-safe, esenzione login/register, montaggio reale in `src/app.js`.
+  timing-safe, esenzione login/register, montaggio reale in `src/app.js`;
+- fail-fast produzione: JWT corto/segnaposto, DB senza password o segnaposto,
+  `AUTH_COOKIE_SECURE=false`, `METRICS_TOKEN` corta, warning SQLite/CORS;
+- audit: catena hash, scritture concorrenti senza fork, alterazioni/cancellazioni
+  intermedie, righe legacy, endpoint `/api/audit/verify`;
+- migrazioni: colonne hash, backfill, indice retention e rollback.
+
+I test frontend verificano manifest/icone, registrazione solo in produzione e
+comportamento del service worker (esclusioni, navigazione offline, cache);
+la build di produzione verifica `dist/sw.js` con `BUILD_ID` e precache.
 
 ## Minacce coperte
 
@@ -279,7 +487,8 @@ nessun servizio in background) e verificano:
 ### P0 — da chiudere prima di un pilot con utenti reali
 
 1. **JWT in localStorage.** Già migrato: access token solo in memoria,
-   refresh in cookie HttpOnly. Resta da fare un pen test su XSS/sessione.
+   refresh in cookie HttpOnly. Resta da fare un pen test su XSS/sessione e la
+   verifica in staging con TLS reale.
 2. **CSRF.** Coperto da token double-submit (`src/middleware/csrf.js`,
    `tests/csrf.test.js`) oltre a `SameSite`, origin guard e rotazione. Resta
    da verificare in staging con `SameSite=None` se frontend e API sono su siti
@@ -290,33 +499,40 @@ nessun servizio in background) e verificano:
 4. **Pen test e threat model formali.** Non risultano nel repository. Prima
    del pilot: test indipendente su auth/sessioni, API REST, WebSocket, MQTT/
    IoT, upload file e isolamento dei dati; correzione e retest dei finding.
+5. **Segreti e rotazione.** `.env` e `.env.production` sono gitignored e il
+   template `.env.production.example` contiene segnaposto intenzionali; il
+   fail-fast di produzione rifiuta JWT/DB/token/cookie deboli. Mancano però
+   storage in secret manager/KMS, rotazione pianificata con owner e data,
+   secret scanning e verifica reale del boot con segreti veri in staging.
+   Verificare anche le chiavi Earth Engine in `secrets/` (già gitignorato).
 
 ### P1 — necessari per un pilot multi-utente serio
 
-5. **Multi-tenancy e autorizzazione per riga.** Il RBAC attuale è globale
+6. **Multi-tenancy e autorizzazione per riga.** Il RBAC attuale è globale
    (`admin`, `operator`, `viewer`) e non esiste un `tenant_id`: un operatore
    può mutare tutte le risorse dell'istanza. Aggiungere tenant, query scoped e
    test anti-IDOR; verificare che gli export CSV non mescolino tenant.
-6. **Audit tamper-evident.** `auditService` è best-effort e scrive su DB senza
-   hash chain, firma o WORM; un amministratore del DB può modificare o
-   cancellare le righe, e un errore di scrittura non blocca l'operazione. Aggiungere
-   catena di hash/append-only, export verso SIEM/WORM, retention e alert.
-7. **CORS di Socket.io disallineato.** `initRealtime` usa `CORS_ORIGIN`
-   (default `'*'`) mentre le route HTTP useranno `CORS_ORIGINS`. Allineare le
-   due allowlist; l'handshake JWT mitiga ma non sostituisce il controllo
-   dell'Origin.
-8. **Segreti.** `.env` è gitignored e il template usa un placeholder per
-   `JWT_SECRET`. In produzione: segreto casuale lungo e distinto per ambiente,
-   storage in secret manager/KMS, rotazione pianificata, secret scanning e
-   nessuna chiave in immagini o log. Verificare anche le chiavi Earth Engine in
-   `secrets/` (già gitignorato).
+7. **Audit tamper-evident (in corso).** Catena hash SHA-256 `prevHash`/
+   `entryHash`, backfill migrazione, serializzazione transazionale in-process e
+   verifica admin `GET /api/audit/verify` sono implementati e testati. Restano
+   WORM/ancoraggio esterno firmato, export SIEM, retention, verifica schedulata
+   con alert e serializzazione DB per più repliche; un admin del DB può ancora
+   riscrivere la catena o troncarne la coda; `record()` resta best-effort e non
+   blocca l'operazione principale.
+8. **Supply chain (in corso).** Audit policy root/frontend, SBOM CycloneDX,
+   Dependabot e job CI `supply-chain` con Trivy report-only sono presenti.
+   Restano: risoluzione dell'allowlist `tar` (high) entro il **2027-03-31**,
+   policy Trivy bloccante e revisione immagini base, firma/attestazione
+   immagini e licenze, secret scanning, esecuzione della CI cloud e pen test
+   indipendente.
+9. **Frontend CSP/PWA (in corso).** Header nginx, CSP e build PWA verificate
+   sono nel repo; la PWA copre solo l'app-shell (nessun dato offline). Restano
+   `style-src 'unsafe-inline'` (React/Leaflet) e `connect-src` ampio da
+   restringere in produzione, configurazione equivalente obbligatoria per
+   deployment non-nginx e verifica reale in staging.
 
 ### P2 — hardening continuo
 
-9. **Supply chain.** CI usa `npm ci`, ma non risultano SBOM, Dependabot o
-   scansione vulnerabilità configurati. Aggiungere generazione SBOM
-   (CycloneDX), `npm audit`/Dependabot, scansione dell'immagine container e
-   policy di aggiornamento; mantenere il lockfile.
 10. **Rate limiting in memoria.** `express-rate-limit` usa lo store di default
     per processo: con più repliche il limite è per-pod e aggirabile. Per il
     pilot va bene un'istanza; in scala usare uno store condiviso (Redis).
@@ -324,26 +540,44 @@ nessun servizio in background) e verificano:
     tutto il dominio e i sottodomini sono HTTPS stabili. Con `FORCE_HTTPS=true`
     l'app redirige già HTTP→HTTPS; terminazione TLS e certificati restano a
     carico dell'infrastruttura.
-12. **CSP del frontend.** La CSP di questo modulo protegge solo le risposte
-    dell'API. Il frontend Vite ha bisogno di header/CSP propri al layer di
-    hosting; aggiungerli insieme alla migrazione cookie.
-13. **Configurazione e osservabilità CORS.** In produzione `CORS_ORIGINS` deve
-    essere esplicito: il default localhost è solo per sviluppo. I 403
-    dell'origin guard oggi non vengono loggati come eventi di sicurezza;
-    valutarne log/metrica per rilevare tentativi cross-origin.
-14. **Header custom.** L'allowlist preflight è chiusa: nuovi header client
+12. **Configurazione e osservabilità CORS.** In produzione `CORS_ORIGINS` deve
+    essere esplicito: il fail-fast emette solo un warning per HTTP/localhost.
+    I 403 dell'origin guard oggi non vengono loggati come eventi di sicurezza;
+    valutarne log/metrica per rilevare tentativi cross-origin. `/metrics` va
+    tenuto interno o protetto con `METRICS_TOKEN` (min 16 caratteri in
+    produzione).
+13. **Header custom.** L'allowlist preflight è chiusa: nuovi header client
     (`X-*`) richiedono un aggiornamento di `CORS_ALLOWED_HEADERS`, altrimenti
     il browser blocca la richiesta.
 
 ## Checklist minima per il pilot
 
 - [x] `src/app.js` monta i middleware nell'ordine indicato e non usa più
-      `cors()` senza opzioni.
+      `cors()` senza opzioni; Socket.io usa la stessa allowlist CORS.
+- [x] Migrazione JWT da `localStorage` a cookie HttpOnly + token CSRF
+      double-submit montato e testato.
+- [x] Fail-fast configurazione produzione (`productionConfig.js`) e template
+      `.env.production.example`, con test dedicati.
+- [x] Header/CSP nginx del frontend e PWA app-shell-only versionata, con test
+      e verifica di build (`verify-pwa-build.mjs`).
+- [x] Audit hash chain, migrazione di backfill e `GET /api/audit/verify`
+      admin-only con test.
+- [x] Supply chain locale: `audit:policy` root/frontend, SBOM, Dependabot e job
+      CI `supply-chain` (Trivy report-only). Evidenza locale: CI cloud non
+      eseguita.
 - [ ] `CORS_ORIGINS` impostata sugli origin reali (HTTPS) in staging/prod.
 - [ ] `NODE_ENV=production` e TLS attivo; `FORCE_HTTPS=true` con `TRUST_PROXY`
       verificato; `ENABLE_HSTS` non forzato su HTTP.
-- [x] Migrazione JWT da `localStorage` a cookie HttpOnly + token CSRF
-      double-submit montato e testato.
+- [ ] Segreti reali in secret manager/KMS con rotazione, owner e data; secret
+      scanning; in staging verificare `AUTH_COOKIE_SECURE=true`,
+      `AUTH_REFRESH_IN_BODY=false`, `METRICS_TOKEN` coerente e `/metrics`
+      interno.
+- [ ] WORM/ancoraggio esterno audit, verifica schedulata con alert e lock DB
+      per multi-replica.
 - [ ] MFA per admin/operator e tenant isolation decisi prima dell'onboarding.
-- [ ] Pen test, SBOM e piano di rotazione segreti pianificati con owner e data.
-- [ ] Socket.io allineato alla stessa allowlist CORS.
+- [ ] Pen test indipendente su auth/sessioni, API, WebSocket, MQTT/IoT, upload
+      e isolamento dati, con correzione e retest.
+- [ ] Trivy con policy bloccante, risoluzione/allowlist `tar` entro scadenza,
+      piano aggiornamenti immagini base, esecuzione CI cloud.
+- [ ] Verifica in staging reale: `SameSite=None` se frontend/API su siti
+      diversi, header/CSP/PWA, deploy con rollback.

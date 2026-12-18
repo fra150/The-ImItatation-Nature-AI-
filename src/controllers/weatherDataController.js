@@ -43,10 +43,8 @@ const getWeatherData = async (req, res) => {
 };
 
 // Handler legacy non montati. La visualizzazione ERA5 usa la thumbnail
-// esistente. Per GOES manca una sorgente di immagini configurata.
+// esistente; GOES RGB non è esposto da questo deployment (nessuna route).
 const visualizeWeatherData = (req, res) => getEra5Thumbnail(req, res);
-const getWeatherDataGoes = async (_req, res) =>
-  res.status(501).json({ error: 'GOES RGB visualization is not implemented' });
 
 // Controller function to get wind speed data
 const getWindSpeedData = async (req, res) => {
@@ -173,7 +171,6 @@ module.exports = {
   // Earth Engine (ancora da cablare/sistemare)
   getWeatherData,
   visualizeWeatherData,
-  getWeatherDataGoes,
   getWindSpeedData,
   classifyweatherService,
   clusterweatherService,

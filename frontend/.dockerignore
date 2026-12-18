@@ -2,7 +2,9 @@ node_modules/
 dist/
 playwright-report/
 test-results/
+e2e/
+tests/
 e2e/.tmp/
 .env
-.env.local
+.env.*
 *.log

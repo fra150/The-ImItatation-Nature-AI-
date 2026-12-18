@@ -1,0 +1,3 @@
+# Script e config di container devono restare LF anche su checkout Windows.
+*.sh text eol=lf
+docker/*.conf text eol=lf

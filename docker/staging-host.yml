@@ -1,0 +1,15 @@
+# Override per l'host di staging: usa immagini già pubblicate invece di
+# ricostruire dal sorgente. Richiede Compose >= 2.24.4 (tag !reset).
+#   COMPOSE_PROFILES=ui BACKEND_IMAGE=... FRONTEND_IMAGE=... \
+#     docker compose -f docker-compose.yml -f docker/staging-host.yml \
+#     up -d --no-build --wait backend frontend
+#
+# Le variabili applicative (JWT_SECRET, POSTGRES_PASSWORD, ...) restano nel
+# file .env dell'host (vedi .env.production.example).
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE richiesta (repo:tag)}
+    build: !reset null
+  frontend:
+    image: ${FRONTEND_IMAGE:?FRONTEND_IMAGE richiesta (repo:tag)}
+    build: !reset null

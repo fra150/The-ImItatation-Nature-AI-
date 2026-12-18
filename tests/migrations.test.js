@@ -10,6 +10,9 @@ const { Sequelize, QueryTypes } = require('sequelize');
 const { runMigrations, META_TABLE } = require('../scripts/migrate');
 
 const INITIAL = '20261130000000-initial-schema.js';
+const AUDIT_CHAIN = '20261218000000-audit-chain.js';
+const TELEMETRY_INDEX = '20261218000001-telemetry-retention-index.js';
+const ALL_MIGRATIONS = [INITIAL, AUDIT_CHAIN, TELEMETRY_INDEX];
 const EXPECTED_TABLES = [
   'Areas',
   'Drones',
@@ -49,7 +52,7 @@ describe('migrations (SQLite :memory: dedicato)', () => {
     try {
       const options = { sequelize: db, quiet: true };
       await expect(runMigrations({ ...options, direction: 'status' }))
-        .resolves.toMatchObject({ applied: [], pending: [INITIAL] });
+        .resolves.toMatchObject({ applied: [], pending: ALL_MIGRATIONS });
       await expect(runMigrations({ ...options, direction: 'down' }))
         .resolves.toMatchObject({ reverted: [] });
       await expect(runMigrations({ ...options, direction: 'down', to: INITIAL }))
@@ -88,8 +91,10 @@ describe('migrations (SQLite :memory: dedicato)', () => {
       const qi = db.getQueryInterface();
       const options = { sequelize: db, quiet: true };
       await qi.createTable('External', { id: { type: Sequelize.INTEGER } });
-      await expect(runMigrations(options)).resolves.toMatchObject({ applied: [INITIAL] });
-      await runMigrations({ ...options, direction: 'down' });
+      await expect(runMigrations(options)).resolves.toMatchObject({ applied: ALL_MIGRATIONS });
+      for (let index = 0; index < ALL_MIGRATIONS.length; index += 1) {
+        await runMigrations({ ...options, direction: 'down' });
+      }
       await qi.createTable('users', { id: { type: Sequelize.INTEGER } });
       await expect(runMigrations(options)).rejects.toThrow(/preesistenti/);
       expect(await qi.select(null, META_TABLE, { attributes: ['name'] })).toEqual([]);
@@ -102,7 +107,7 @@ describe('migrations (SQLite :memory: dedicato)', () => {
   test('up applica la migrazione iniziale e crea tutte le tabelle', async () => {
     const result = await runMigrations({ sequelize, direction: 'up', quiet: true });
 
-    expect(result.applied).toEqual([INITIAL]);
+    expect(result.applied).toEqual(ALL_MIGRATIONS);
     expect(result.reverted).toEqual([]);
 
     const tables = await queryInterface().showAllTables();
@@ -194,11 +199,19 @@ describe('migrations (SQLite :memory: dedicato)', () => {
     const auditLogs = await qi.describeTable('audit_logs');
     expect(auditLogs.createdAt).toBeDefined();
     expect(auditLogs.updatedAt).toBeUndefined();
+    expect(auditLogs.prevHash).toMatchObject({ allowNull: true });
+    expect(auditLogs.entryHash).toMatchObject({ allowNull: true });
 
     const droneData = await qi.describeTable('drone_data');
     expect(droneData.createdAt).toBeUndefined();
     expect(droneData.updatedAt).toBeUndefined();
     expect(droneData.droneId).toMatchObject({ allowNull: false, type: 'VARCHAR(255)' });
+    const droneDataIndexes = await sequelize.query('PRAGMA index_list("drone_data")', {
+      type: QueryTypes.SELECT,
+    });
+    expect(droneDataIndexes).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'drone_data_timestamp' })]),
+    );
 
     const forest = await qi.describeTable('ForestData');
     expect(forest.treeCover2000).toMatchObject({ allowNull: false });
@@ -260,19 +273,22 @@ describe('migrations (SQLite :memory: dedicato)', () => {
 
     const status = await runMigrations({ sequelize, direction: 'status', quiet: true });
     expect(status.migrations).toContain(INITIAL);
-    expect(status.applied).toEqual([INITIAL]);
+    expect(status.applied).toEqual(ALL_MIGRATIONS);
     expect(status.pending).toEqual([]);
 
     const rows = await queryInterface().select(null, META_TABLE, {
       attributes: ['name'],
     });
-    expect(rows.map((row) => row.name)).toEqual([INITIAL]);
+    expect(rows.map((row) => row.name)).toEqual(ALL_MIGRATIONS);
   });
 
-  test('down annulla la migrazione, droppa le tabelle e svuota SequelizeMeta', async () => {
-    const result = await runMigrations({ sequelize, direction: 'down', quiet: true });
-
-    expect(result.reverted).toEqual([INITIAL]);
+  test('down annulla le migrazioni in ordine, droppa le tabelle e svuota SequelizeMeta', async () => {
+    const reversed = [];
+    for (let index = 0; index < ALL_MIGRATIONS.length; index += 1) {
+      const result = await runMigrations({ sequelize, direction: 'down', quiet: true });
+      reversed.push(...result.reverted);
+    }
+    expect(reversed).toEqual([...ALL_MIGRATIONS].reverse());
 
     const tables = await queryInterface().showAllTables();
     for (const table of EXPECTED_TABLES) {
@@ -285,18 +301,62 @@ describe('migrations (SQLite :memory: dedicato)', () => {
     });
     expect(rows).toEqual([]);
 
-    // Secondo down: no-op pulito.
+    // Ultimo down: no-op pulito.
     const noop = await runMigrations({ sequelize, direction: 'down', quiet: true });
     expect(noop.reverted).toEqual([]);
 
-    // Dopo il down la migrazione torna pending e può essere riapplicata.
+    // Dopo il down le migrazioni tornano pending e possono essere riapplicate.
     const status = await runMigrations({ sequelize, direction: 'status', quiet: true });
-    expect(status.pending).toEqual([INITIAL]);
+    expect(status.pending).toEqual(ALL_MIGRATIONS);
 
     const reapply = await runMigrations({ sequelize, direction: 'up', quiet: true });
-    expect(reapply.applied).toEqual([INITIAL]);
+    expect(reapply.applied).toEqual(ALL_MIGRATIONS);
     const tablesAfter = await queryInterface().showAllTables();
     expect(tablesAfter).toEqual(expect.arrayContaining(EXPECTED_TABLES));
+  });
+
+  test('la migrazione audit-chain calcola gli hash delle righe esistenti', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    try {
+      await runMigrations({ sequelize: db, direction: 'up', to: INITIAL, quiet: true });
+      const qi = db.getQueryInterface();
+      await qi.bulkInsert('audit_logs', [
+        {
+          actorId: 1, actorUsername: 'admin', actorRole: 'admin', action: 'first.action',
+          entity: 'drone', entityId: '1', detail: JSON.stringify({ b: 2, a: 1 }), ip: '127.0.0.1',
+          userAgent: 'jest', createdAt: new Date('2026-12-01T10:00:00.000Z'),
+        },
+        {
+          actorId: null, actorUsername: null, actorRole: null, action: 'second.action',
+          entity: null, entityId: null, detail: null, ip: null, userAgent: null,
+          createdAt: new Date('2026-12-01T10:01:00.000Z'),
+        },
+      ]);
+
+      const result = await runMigrations({ sequelize: db, direction: 'up', quiet: true });
+      expect(result.applied).toEqual([AUDIT_CHAIN, TELEMETRY_INDEX]);
+
+      const rows = await qi.select(null, 'audit_logs', {
+        attributes: ['id', 'action', 'prevHash', 'entryHash'],
+        order: [['id', 'ASC']],
+      });
+      expect(rows).toHaveLength(2);
+      expect(rows[0].prevHash).toMatch(/^0{64}$/);
+      expect(rows[0].entryHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(rows[1].prevHash).toBe(rows[0].entryHash);
+      expect(rows[1].entryHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(rows[1].entryHash).not.toBe(rows[0].entryHash);
+
+      const reverted = await runMigrations({ sequelize: db, direction: 'down', quiet: true });
+      expect(reverted.reverted).toEqual([TELEMETRY_INDEX]);
+      const revertedAudit = await runMigrations({ sequelize: db, direction: 'down', quiet: true });
+      expect(revertedAudit.reverted).toEqual([AUDIT_CHAIN]);
+      const columns = await qi.describeTable('audit_logs');
+      expect(columns.prevHash).toBeUndefined();
+      expect(columns.entryHash).toBeUndefined();
+    } finally {
+      await db.close();
+    }
   });
 
   test('--to applica solo le migrazioni richieste, in ordine, e rollback su errore', async () => {

@@ -22,4 +22,8 @@ module.exports = [
     plugins: { react, 'react-hooks': require('eslint-plugin-react-hooks') },
     rules: { 'react-hooks/rules-of-hooks': 'error', 'react-hooks/exhaustive-deps': 'error', 'react/jsx-uses-vars': 'error', 'react/jsx-no-undef': 'error', 'react/jsx-no-duplicate-props': 'error' },
   },
+  {
+    files: ['frontend/src/pwa/sw.js'],
+    languageOptions: { globals: { ...globals.serviceworker } },
+  },
 ];

@@ -16,6 +16,14 @@ describe('HTTP surface', () => {
     expect(res.status).toBe(200);
     expect(res.body.name).toMatch(/ImItatation Nature AI/);
     expect(res.body.health).toBe('/health');
+    expect(res.body.metrics).toBe('/metrics');
+  });
+
+  test('GET /metrics -> 200 formato Prometheus', async () => {
+    const res = await request(app).get('/metrics');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/plain');
+    expect(res.text).toContain('nature_build_info');
   });
 
   test('unknown route -> 404', async () => {

@@ -9,6 +9,7 @@ const { logger } = require('./utils/logger');
 const { initRealtime } = require('./services/realtimeService');
 const { securityHeaders, buildCorsOptions, buildOriginGuard } = require('./middleware/security');
 const { requestId, accessLog } = require('./middleware/requestContext');
+const { metricsMiddleware, metricsHandler } = require('./middleware/metrics');
 const { buildHttpsRedirect } = require('./middleware/httpsRedirect');
 const { buildCsrfGuard } = require('./middleware/csrf');
 const { liveness, healthSnapshot } = require('./services/healthService');
@@ -50,6 +51,7 @@ if (process.env.TRUST_PROXY) {
 // cookie → guard CSRF → rate limit → route. Il redirect sta DOPO gli header
 // così anche la risposta 308 porta HSTS e gli altri header di sicurezza.
 app.use(requestId());
+app.use(metricsMiddleware());
 app.use(accessLog());
 app.use(securityHeaders);
 app.use(buildHttpsRedirect());
@@ -96,6 +98,11 @@ app.get('/health/ready', async (_req, res) => {
 });
 
 // ============================================================
+// Metriche Prometheus (scraping interno; token opzionale via METRICS_TOKEN)
+// ============================================================
+app.get('/metrics', metricsHandler());
+
+// ============================================================
 // Endpoint radice
 // ============================================================
 app.get('/', (_req, res) => {
@@ -105,6 +112,7 @@ app.get('/', (_req, res) => {
     description: 'AI-powered wildfire detection and prevention system',
     orchestrated_by: 'Brainverse AI OS v7.1',
     health: '/health',
+    metrics: '/metrics',
   });
 });
 
@@ -194,6 +202,11 @@ function initBackgroundServices() {
     iotGateway.init(null);
     logger.info('MQTT broker not configured — IoT gateway in degraded mode');
   }
+
+  // Retention telemetria/token scaduti: job periodico opzionale, spento da
+  // TELEMETRY_RETENTION_ENABLED=false. Non parte nei test (solo startServer).
+  const retention = require('./services/retentionService');
+  app.locals.retentionTimer = retention.startRetentionJob();
 }
 
 // SQLite in dev può auto-creare lo schema (comodo). In produzione lo schema
@@ -229,6 +242,7 @@ function installGracefulShutdown(server) {
     }
 
     app.locals.iotGateway?.stop();
+    require('./services/retentionService').stopRetentionJob();
     const mqttClient = app.locals.mqttClient;
     if (mqttClient && typeof mqttClient.end === 'function') {
       try {

@@ -13,9 +13,11 @@
 //    dipendere dal trasporto → unit-test diretti.
 //  - Degradazione con grazia: senza client, i publish sono no-op che ritornano
 //    false (come il resto del progetto).
+const crypto = require('node:crypto');
 const { normalizeReading } = require('./deviceReadings');
 const logger = require('../utils/logger');
 const realtime = require('./realtimeService');
+const metrics = require('./metricsService');
 const fireWorkflow = require('./fireWorkflowService');
 const { Drone, DroneData, Sensor, FireEvent } = require('../models');
 
@@ -33,6 +35,85 @@ const OFFLINE_WATCHDOG_INTERVAL_MS = Number(process.env.OFFLINE_WATCHDOG_INTERVA
 // Segnale debole: RSSI in dBm (più vicino a 0 = meglio) e/o qualità link 0–100%.
 const WEAK_SIGNAL_RSSI_DBM = Number(process.env.WEAK_SIGNAL_RSSI_DBM || -80);
 const WEAK_SIGNAL_LINK_QUALITY = Number(process.env.WEAK_SIGNAL_LINK_QUALITY || 30);
+
+// --- Affidabilità comandi ---------------------------------------------------
+// Ogni comando riceve un commandId stabile, viene tracciato finché il drone
+// non manda ACK (drones/{id}/ack) o scade il timeout; i timeout ritentano la
+// pubblicazione con lo stesso commandId (idempotenza lato dispositivo). Senza
+// broker i comandi restano in un outbox in memoria limitato e vengono inviati
+// alla prima sottoscrizione riuscita. Configurabile via env o opzioni.
+function envInteger(name, fallback, min = 0) {
+  const parsed = Number(process.env[name]);
+  return Number.isInteger(parsed) && parsed >= min ? parsed : fallback;
+}
+
+const COMMAND_ACK_TIMEOUT_MS = envInteger('IOT_COMMAND_ACK_TIMEOUT_MS', 5000, 1);
+const COMMAND_MAX_RETRIES = envInteger('IOT_COMMAND_MAX_RETRIES', 2, 0);
+const COMMAND_DEDUPE_TTL_MS = envInteger('IOT_COMMAND_DEDUPE_TTL_MS', 10 * 60 * 1000, 1);
+const COMMAND_OUTBOX_LIMIT = envInteger('IOT_COMMAND_OUTBOX_LIMIT', 100, 1);
+const COMMAND_HISTORY_LIMIT = envInteger('IOT_COMMAND_HISTORY_LIMIT', 1000, 1);
+const OUTBOX_ENABLED_DEFAULT = String(process.env.IOT_OUTBOX_ENABLED || 'true').toLowerCase() !== 'false';
+const pendingCommands = new Map();
+const commandHistory = new Map();
+const commandOutbox = [];
+
+function commandTypeLabel(type) {
+  const value = typeof type === 'string' ? type.trim().toLowerCase() : '';
+  return /^[a-z0-9_-]{1,40}$/.test(value) ? value : 'other';
+}
+
+function cloneCommandState(record) {
+  if (!record) return null;
+  return {
+    commandId: record.commandId,
+    droneId: record.droneId,
+    type: record.type,
+    status: record.status,
+    attempts: record.attempts,
+    retries: record.retries,
+    published: Boolean(record.published),
+    createdAt: record.createdAt,
+    publishedAt: record.publishedAt || null,
+    ackedAt: record.ackedAt || null,
+    result: record.result || null,
+  };
+}
+
+function rememberCommand(record) {
+  commandHistory.set(record.commandId, record);
+  if (commandHistory.size > COMMAND_HISTORY_LIMIT) {
+    const oldest = commandHistory.keys().next().value;
+    if (oldest !== undefined) commandHistory.delete(oldest);
+  }
+}
+
+function pruneCommandHistory(now = Date.now()) {
+  for (const [commandId, record] of commandHistory) {
+    if (now - record.createdAt > COMMAND_DEDUPE_TTL_MS) commandHistory.delete(commandId);
+  }
+}
+
+function clearRecordTimer(record) {
+  if (record && record.timer) {
+    clearTimeout(record.timer);
+    record.timer = null;
+  }
+}
+
+function commandOptions(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const ackTimeoutMs = Number.isInteger(Number(opts.ackTimeoutMs)) && Number(opts.ackTimeoutMs) > 0
+    ? Number(opts.ackTimeoutMs)
+    : COMMAND_ACK_TIMEOUT_MS;
+  const maxRetries = Number.isInteger(Number(opts.maxRetries)) && Number(opts.maxRetries) >= 0
+    ? Number(opts.maxRetries)
+    : COMMAND_MAX_RETRIES;
+  const queueOffline = opts.queueOffline === undefined ? OUTBOX_ENABLED_DEFAULT : Boolean(opts.queueOffline);
+  const commandId = typeof opts.commandId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(opts.commandId)
+    ? opts.commandId
+    : null;
+  return { ackTimeoutMs, maxRetries, queueOffline, commandId };
+}
 
 // ---------------------------------------------------------------------------
 // Schema dei topic — centralizzato qui così c'è UNA sola fonte di verità.
@@ -239,12 +320,67 @@ async function checkOfflineDrones(timeoutMs = DRONE_OFFLINE_TIMEOUT_MS) {
 }
 
 // --- Handler ack comando ----------------------------------------------------
+function resolvePendingCommand(drone, ref, data) {
+  const { command, commandId } = data;
+  if (commandId) {
+    const byId = pendingCommands.get(commandId);
+    if (byId && commandMatchesDrone(byId, drone, ref)) return byId;
+    return null;
+  }
+  let match = null;
+  for (const record of pendingCommands.values()) {
+    if (record.type === command && commandMatchesDrone(record, drone, ref)) match = record;
+  }
+  return match;
+}
+
+function commandMatchesDrone(record, drone, ref) {
+  const candidates = new Set([
+    String(record.droneId),
+    String(ref),
+    drone ? String(drone.id) : '',
+    drone ? String(droneKey(drone)) : '',
+  ]);
+  return candidates.has(String(record.droneId)) && (
+    String(record.droneId) === String(ref) ||
+    (drone && (String(record.droneId) === String(drone.id) || String(record.droneId) === String(droneKey(drone))))
+  );
+}
+
 async function handleDroneAck(ref, data = {}) {
-  const { command, result, ts } = data || {};
+  const { command, result, ts, commandId } = data || {};
   const valid = value => typeof value === 'string' && value.trim() && value.length <= 255;
   if (!valid(command) || !valid(result) || (ts !== undefined && !Number.isFinite(ts))) return false;
-  if (!await findDrone(ref)) return false;
-  realtime.emit('drone:ack', { command, result, ts, droneId: ref });
+  if (commandId !== undefined && (typeof commandId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(commandId))) return false;
+  const drone = await findDrone(ref);
+  if (!drone) return false;
+
+  const pendingRecord = resolvePendingCommand(drone, ref, { command, commandId });
+  if (pendingRecord) {
+    clearRecordTimer(pendingRecord);
+    pendingCommands.delete(pendingRecord.commandId);
+    pendingRecord.status = 'acked';
+    pendingRecord.ackedAt = Date.now();
+    pendingRecord.result = result;
+    const type = commandTypeLabel(pendingRecord.type);
+    metrics.incrementCounter('nature_iot_commands_total', { type, result: 'acked' });
+    metrics.incrementCounter('nature_iot_command_acks_total', { type });
+    if (realtime && typeof realtime.emit === 'function') {
+      // Evento dedicato solo quando l'ACK chiude un comando tracciato: gli ACK
+      // non correlati mantengono l'evento storico drone:ack invariato.
+      realtime.emit('drone:command-ack', {
+        commandId: pendingRecord.commandId,
+        droneId: pendingRecord.droneId,
+        command,
+        result,
+        ts,
+      });
+    }
+  }
+
+  const event = { command, result, ts, droneId: ref };
+  if (commandId) event.commandId = commandId;
+  realtime.emit('drone:ack', event);
   return true;
 }
 
@@ -329,31 +465,207 @@ function droneRefId(ref) {
   return ref;
 }
 
-function sendCommand(ref, command = {}, client = activeClient) {
-  const id = droneRefId(ref);
-  const topic = topics.droneCommands(id);
-  const payload = JSON.stringify({ ...command, ts: Date.now() });
-  if (!client?.connected || client.disconnecting || client.disconnected) {
-    logger.warn(`IoT: no broker — command "${command.type}" for drone ${id} not published`);
-    return false;
+function canPublish(client) {
+  return Boolean(client && client.connected && !client.disconnecting && !client.disconnected);
+}
+
+function queueForOutbox(record, reason) {
+  if (record.timer) clearRecordTimer(record);
+  pendingCommands.delete(record.commandId);
+  if (record.status === 'acked' || record.status === 'timeout') return false;
+  record.status = 'queued';
+  if (commandOutbox.length >= COMMAND_OUTBOX_LIMIT) {
+    const dropped = commandOutbox.shift();
+    if (dropped) {
+      dropped.status = 'dropped';
+      metrics.incrementCounter('nature_iot_commands_total', {
+        type: commandTypeLabel(dropped.type),
+        result: 'dropped',
+      });
+    }
   }
-  try {
-    client.publish(topic, payload, { qos: 1 }, (error) => {
-      if (error) logger.warn('IoT: MQTT publish failed');
-    });
-  } catch {
-    logger.warn('IoT: MQTT publish rejected');
-    return false;
-  }
-  logger.info(`IoT: command "${command.type}" -> ${topic}`);
+  commandOutbox.push(record);
+  metrics.incrementCounter('nature_iot_commands_total', {
+    type: commandTypeLabel(record.type),
+    result: 'queued',
+  });
+  logger.warn(
+    `IoT: command "${record.type}" for drone ${record.droneId} queued (${reason}; outbox=${commandOutbox.length})`,
+  );
   return true;
 }
 
-function sendMission(ref, waypoints, client = activeClient) {
+function publishRecord(record, client, { isRetry = false } = {}) {
+  if (!canPublish(client)) {
+    queueForOutbox(record, 'broker unavailable');
+    return false;
+  }
+  record.client = client;
+  try {
+    client.publish(record.topic, record.payload, { qos: 1 }, (error) => {
+      if (error) {
+        metrics.incrementCounter('nature_iot_command_publish_errors_total', {
+          type: commandTypeLabel(record.type),
+        });
+        logger.warn(`IoT: MQTT publish failed for command ${record.commandId}`);
+      }
+    });
+  } catch {
+    metrics.incrementCounter('nature_iot_command_publish_errors_total', {
+      type: commandTypeLabel(record.type),
+    });
+    if (isRetry) {
+      queueForOutbox(record, 'publish rejected');
+      return false;
+    }
+    queueForOutbox(record, 'publish rejected');
+    return false;
+  }
+
+  record.attempts += 1;
+  record.published = true;
+  record.status = 'pending';
+  record.publishedAt = Date.now();
+  pendingCommands.set(record.commandId, record);
+  metrics.incrementCounter('nature_iot_commands_total', {
+    type: commandTypeLabel(record.type),
+    result: isRetry ? 'retried' : 'published',
+  });
+  if (isRetry) {
+    metrics.incrementCounter('nature_iot_command_retries_total', {
+      type: commandTypeLabel(record.type),
+    });
+  }
+  logger.info(`IoT: command "${record.type}" -> ${record.topic}${isRetry ? ' (retry)' : ''}`);
+  scheduleCommandTimeout(record);
+  return true;
+}
+
+function scheduleCommandTimeout(record) {
+  clearRecordTimer(record);
+  record.timer = setTimeout(() => {
+    record.timer = null;
+    onCommandTimeout(record);
+  }, record.ackTimeoutMs);
+  if (typeof record.timer.unref === 'function') record.timer.unref();
+}
+
+function onCommandTimeout(record) {
+  if (pendingCommands.get(record.commandId) !== record || record.status !== 'pending') return;
+  if (record.retries < record.maxRetries) {
+    record.retries += 1;
+    if (canPublish(record.client || activeClient)) {
+      publishRecord(record, record.client || activeClient, { isRetry: true });
+    } else {
+      queueForOutbox(record, 'timeout without broker');
+    }
+    return;
+  }
+  clearRecordTimer(record);
+  pendingCommands.delete(record.commandId);
+  record.status = 'timeout';
+  record.ackedAt = null;
+  metrics.incrementCounter('nature_iot_commands_total', {
+    type: commandTypeLabel(record.type),
+    result: 'timeout',
+  });
+  logger.warn(`IoT: command "${record.type}" ${record.commandId} timed out after ${record.retries} retries`);
+  if (realtime && typeof realtime.emit === 'function') {
+    realtime.emit('drone:command-timeout', {
+      commandId: record.commandId,
+      droneId: record.droneId,
+      type: record.type,
+      retries: record.retries,
+    });
+  }
+}
+
+function flushOutbox(client) {
+  if (!canPublish(client) || commandOutbox.length === 0) return 0;
+  let published = 0;
+  while (commandOutbox.length > 0) {
+    const record = commandOutbox.shift();
+    if (record.status !== 'queued') continue;
+    if (publishRecord(record, client)) published += 1;
+    else break;
+  }
+  return published;
+}
+
+function sendCommand(ref, command = {}, client = activeClient, options = {}) {
+  const id = droneRefId(ref);
+  const opts = commandOptions(options);
+  pruneCommandHistory();
+  const commandId = opts.commandId || (typeof command.commandId === 'string' &&
+    /^[A-Za-z0-9._:-]{1,128}$/.test(command.commandId) ? command.commandId : null) ||
+    crypto.randomUUID();
+  const type = typeof command.type === 'string' && command.type.trim() ? command.type.trim() : 'unknown';
+
+  const existing = commandHistory.get(commandId);
+  if (existing) {
+    metrics.incrementCounter('nature_iot_command_deduped_total', { type: commandTypeLabel(type) });
+    return existing.status === 'pending' || existing.status === 'acked' ? true : Boolean(existing.published);
+  }
+
+  const payload = JSON.stringify({ ...command, type, commandId, ts: Date.now() });
+  const record = {
+    commandId,
+    droneId: id,
+    type,
+    topic: topics.droneCommands(id),
+    payload,
+    status: 'created',
+    attempts: 0,
+    retries: 0,
+    published: false,
+    createdAt: Date.now(),
+    publishedAt: null,
+    ackedAt: null,
+    result: null,
+    ackTimeoutMs: opts.ackTimeoutMs,
+    maxRetries: opts.maxRetries,
+    client: null,
+    timer: null,
+  };
+
+  if (!canPublish(client)) {
+    if (opts.queueOffline) {
+      rememberCommand(record);
+      queueForOutbox(record, 'no broker');
+    } else {
+      record.status = 'failed';
+      rememberCommand(record);
+      metrics.incrementCounter('nature_iot_commands_total', {
+        type: commandTypeLabel(type),
+        result: 'failed',
+      });
+      logger.warn(`IoT: no broker — command "${type}" for drone ${id} not published`);
+    }
+    return false;
+  }
+
+  rememberCommand(record);
+  const ok = publishRecord(record, client);
+  return ok;
+}
+
+function sendMission(ref, waypoints, client = activeClient, options = {}) {
   if (!Array.isArray(waypoints) || waypoints.length === 0) {
     throw new Error('mission requires a non-empty waypoints array');
   }
-  return sendCommand(ref, { type: 'mission', waypoints }, client);
+  return sendCommand(ref, { type: 'mission', waypoints }, client, options);
+}
+
+function getCommandStatus(commandId) {
+  return cloneCommandState(commandHistory.get(String(commandId)));
+}
+
+function getPendingCommands() {
+  return [...pendingCommands.values()].map(cloneCommandState);
+}
+
+function getOutboxCommands() {
+  return commandOutbox.map(cloneCommandState);
 }
 
 // Avvia il polling periodico che rileva i droni andati offline. `.unref()`
@@ -401,6 +713,7 @@ function init(client) {
         subscribed = !error && Array.isArray(granted) &&
           subs.every(topic => granted.some(item => item?.topic === topic && [0, 1, 2].includes(item.qos)));
         if (!subscribed) logger.warn('IoT: failed to subscribe to all topics');
+        else flushOutbox(client);
       });
     } catch {
       logger.warn('IoT: MQTT subscribe rejected');
@@ -426,16 +739,20 @@ function stop() {
   detachClient = null;
   activeClient = null;
   stopOfflineWatchdog();
+  for (const record of pendingCommands.values()) clearRecordTimer(record);
+  pendingCommands.clear();
 }
 
 function getClient() {
   return activeClient;
 }
 
-// Solo per i test: azzera lo stato del modulo (client + watchdog).
+// Solo per i test: azzera lo stato del modulo (client + watchdog + comandi).
 function _reset() {
   stop();
   sensorReadings.clear();
+  commandOutbox.length = 0;
+  commandHistory.clear();
 }
 
 module.exports = {
@@ -456,10 +773,15 @@ module.exports = {
   checkOfflineDrones,
   sendCommand,
   sendMission,
+  getCommandStatus,
+  getPendingCommands,
+  getOutboxCommands,
   FIRE_TEMP_THRESHOLD,
   FIRE_SMOKE_THRESHOLD,
   DRONE_OFFLINE_TIMEOUT_MS,
   WEAK_SIGNAL_RSSI_DBM,
   WEAK_SIGNAL_LINK_QUALITY,
+  COMMAND_ACK_TIMEOUT_MS,
+  COMMAND_MAX_RETRIES,
   _reset,
 };

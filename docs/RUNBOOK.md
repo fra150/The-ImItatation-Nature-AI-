@@ -5,7 +5,7 @@
 > pilota valgono i limiti scritti in [`PILOT_READINESS.md`](./PILOT_READINESS.md)
 > e le istruzioni del committente (SOP, formazione, assicurazione, DPA).
 >
-> **Ultimo aggiornamento:** 2026-11-30. Il repository è in evoluzione: prima di
+> **Ultimo aggiornamento:** 2026-12-18. Il repository è in evoluzione: prima di
 > un turno verificare che questo runbook e [`DEPLOYMENT.md`](./DEPLOYMENT.md)
 > corrispondano al commit in uso (il documento di deployment è mantenuto
 > dall'agente infrastruttura; se manca nel worktree, chiederlo prima del deploy).
@@ -25,11 +25,13 @@ $Api  = 'http://localhost:3001'
 
 | Elemento | Valore / nota |
 | --- | --- |
-| Backend | Node.js 18+, Express, Sequelize; default SQLite `database.sqlite` |
-| Frontend | React + Vite, default `http://localhost:5173` |
+| Backend | Node.js **>=22.9.0**, Express, Sequelize; default SQLite `database.sqlite` |
+| Frontend | React + Vite, default `http://localhost:5173` (PWA app-shell solo in build di produzione) |
 | Console operativa | `http://localhost:5173/ops` |
 | Health semplice | `GET /health` (non verifica il DB) |
 | Readiness | `GET /health/ready` (DB + MQTT; `503` se non pronto) |
+| Metriche | `GET /metrics` (interno; `METRICS_TOKEN` opzionale, `no-store`; `METRICS_ENABLED=false` → 404) |
+| Retention telemetria | Job backend (default 30 giorni ogni 6 h) + `npm run retention -- --dry-run` |
 | Broker MQTT | opzionale; senza broker il gateway va in **degraded mode** |
 | Utenti demo | `francesco` (admin), `operatore1` (operator), `osservatore1` (viewer), password `Password123!` **solo dopo seed** |
 | Dati sensibili | `.env`, `database.sqlite`, `backups/`, `secrets/`, log e audit **non vanno committati** |
@@ -45,7 +47,9 @@ $Api  = 'http://localhost:3001'
 | --- | --- |
 | Backup SQLite, verifica integrity, retention, dry-run, restore su copia | **verificato il 2026-11-30** (test + prova reale su copia) |
 | CLI `node scripts/backup.js` e `npm run backup` | **verificato** |
-| Avvio server, Docker/Postgres, migrazioni, restore Postgres, MQTT reale, Task Scheduler/cron | **documentato ma non eseguito in questa sessione** (vincolo: nessun server, `pg_dump`/`pg_restore` assenti dal PATH, nessun hardware) |
+| Drill TLS/sessioni, dispositivi MQTT, backup offsite cifrato | **verificati il 2026-12-18** (`npm run drill:tls`, `drill:devices`, `drill:backup`) |
+| Metriche `/metrics`, retention job/CLI, catena audit, PWA app-shell | **testati localmente il 2026-12-18**; staging reale e deploy non eseguiti |
+| Avvio server, Docker/Postgres, migrazioni su PostgreSQL reale, restore Postgres, MQTT reale, Task Scheduler/cron | **documentato ma non eseguito in questa sessione** (vincolo: nessun server, `pg_dump`/`pg_restore` non verificati, nessun hardware) |
 
 ---
 
@@ -636,8 +640,11 @@ revoca dei refresh token chiude la sessione rinnovabile.
   connessione/riconnessione, oppure nessun messaggio in arrivo.
 - Telemetria assente; dopo `DRONE_OFFLINE_TIMEOUT_MS` (default 30 s) il watchdog
   marca i droni offline.
-- I comandi rispondono `202` ma con `published: false`; nessun ACK dal drone.
-  **`202` non significa che il drone abbia eseguito il comando.**
+- I comandi rispondono `202` con `published: false` se il broker manca; il
+  comando può restare nell'outbox in memoria (limite 100) finché non arriva il
+  SUBACK, ma nessun ACK arriva dal drone. **`202` non significa che il drone
+  abbia eseguito il comando.** L'outbox e lo storico comandi sono process-local
+  e si perdono al riavvio.
 
 ### 9.2 Triage
 
@@ -662,7 +669,8 @@ Controllare anche `MQTT_BROKER_URL`, firewall, credenziali/TLS, ACL e topic
    cambiata la configurazione.
 3. Verificare: broker connesso, log di subscribe, telemetria che riprende,
    `lastSeenAt` aggiornato, drone `online`, comando di prova con
-   `published: true` e ACK.
+   `published: true` e ACK. I comandi accodati nell'outbox vengono pubblicati
+   dopo il SUBACK; se il backend viene riavviato l'outbox in memoria si perde.
 4. Se il broker è compromesso o il TLS non è verificabile, isolare la rete e
    seguire l'incident response (§13); non disabilitare TLS/ACL per "far
    funzionare" la demo.
@@ -886,25 +894,39 @@ Da compilare e conservare (nome, data/ora, commit):
 
 ## 16. Limiti noti (non nasconderli)
 
-- Nessun hardware DJI/MAVLink reale, nessun video live: la flotta è simulata o
-  gestita via MQTT generico; i comandi non hanno ancora idempotenza/ACK
-  end-to-end paragonabili a un sistema certificato.
+- Nessun hardware DJI/MAVLink reale, nessun video live (`videoFeed` è `null`
+  salvo `DRONE_VIDEO_FEED_URL_TEMPLATE`; nessuna pipeline RTSP/WebRTC): la
+  flotta è simulata o gestita via MQTT generico. I comandi hanno idempotenza
+  applicativa (`commandId`, dedupe, ACK, timeout/retry, outbox in memoria) ma
+  non sono durevoli tra riavvii/multi-replica né validati su hardware
+  certificato.
 - Nessuna alta disponibilità: SQLite a istanza singola, rate limit in memoria,
-  Socket.io senza adapter distribuito; un riavvio interrompe il servizio.
+  Socket.io senza adapter distribuito, outbox/metriche process-local; un riavvio
+  interrompe il servizio.
 - Backup PostgreSQL implementato ma **non verificato in questo ambiente** per
-  assenza di `pg_dump`/`pg_restore`; testare il restore in staging prima del
-  pilota.
-- Retention/schedulazione non sono monitorate da un sistema di alerting: il
-  task/cron va controllato; nessun PITR/WAL archiving.
-- I backup non sono cifrati dallo script: la cifratura è responsabilità
-  dell'infrastruttura.
+  assenza di `pg_dump`/`pg_restore` (non eseguito nel 2026-12-18); testare il
+  restore in staging prima del pilota.
+- Retention telemetria/refresh token, backup e schedulazione non sono
+  monitorate da alerting: job e task/cron vanno controllati; nessun
+  partizionamento né PITR/WAL archiving. La retention telemetria è
+  process-local (nessun lock multi-replica).
+- Osservabilità: `/metrics` Prometheus e retention sono attivi, ma mancano
+  tracing, Sentry/error tracking, alerting, dashboard e log shipper. La catena
+  audit è verificabile con `GET /api/audit/verify` (admin) ma non è ancorata
+  WORM/esternamente; la serializzazione delle scritture è solo in-process e
+  `record()` resta best-effort.
+- PWA: solo app-shell offline; nessuna cache dati/API, coda mutazioni o
+  sincronizzazione offline.
+- I backup non sono cifrati dallo script base: `scripts/backup-offsite.js`
+  gestisce cifratura GPG e verifica, ma volume remoto, scheduler e monitoraggio
+  vanno configurati e provati a parte.
 - Nessun pen test, certificazione, DPA o staging pubblico: vedere
   [`PILOT_READINESS.md`](./PILOT_READINESS.md). Questo runbook non rende il
   sistema idoneo all'uso safety-critical.
 
 ## Prove isolate di servizio e ripristino · 14 dicembre 2026
 
-Eseguire dalla radice con Node 20.17+ e dipendenze installate. Per le prove Docker
+Eseguire dalla radice con Node >=22.9.0 e dipendenze installate. Per le prove Docker
 serve Compose con supporto a `!reset`. Annotare il progetto casuale stampato
 all'avvio. Gli script eliminano i propri volumi al termine. Dopo un'interruzione
 forzata verificare eventuali residui usando il nome esatto del progetto.

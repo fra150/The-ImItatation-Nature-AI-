@@ -1,0 +1,289 @@
+name: Deploy staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag immagine già pubblicata su GHCR (vuoto = build e push di questo commit)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy staging
+    if: vars.STAGING_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: staging
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate configuration and compute image tag
+        id: prep
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          STAGING_HOST: ${{ vars.STAGING_HOST }}
+          STAGING_USER: ${{ vars.STAGING_USER }}
+          STAGING_DEPLOY_PATH: ${{ vars.STAGING_DEPLOY_PATH }}
+          STAGING_BASE_URL: ${{ vars.STAGING_BASE_URL }}
+          STAGING_API_URL: ${{ vars.STAGING_API_URL }}
+          STAGING_HTTP_URL: ${{ vars.STAGING_HTTP_URL }}
+          STAGING_SSH_PORT: ${{ vars.STAGING_SSH_PORT }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          STAGING_SMOKE_USERNAME: ${{ secrets.STAGING_SMOKE_USERNAME }}
+          STAGING_SMOKE_PASSWORD: ${{ secrets.STAGING_SMOKE_PASSWORD }}
+          STAGING_GHCR_USER: ${{ vars.STAGING_GHCR_USER }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in STAGING_HOST STAGING_USER STAGING_DEPLOY_PATH STAGING_BASE_URL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Variabile GitHub mancante: $name"
+              missing=1
+            fi
+          done
+          for name in STAGING_SSH_KEY STAGING_KNOWN_HOSTS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Segreto GitHub mancante: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          if ! [[ "$STAGING_DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$STAGING_DEPLOY_PATH" == *..* ]] || [ "$STAGING_DEPLOY_PATH" = "/" ]; then
+            echo "::error::STAGING_DEPLOY_PATH non valido (path assoluto senza '..', es. /opt/nature-staging)"
+            exit 1
+          fi
+          if ! [[ "$STAGING_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::STAGING_USER non valido"
+            exit 1
+          fi
+          if ! [[ "$STAGING_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::STAGING_HOST non valido"
+            exit 1
+          fi
+          if [ -n "${STAGING_SSH_PORT:-}" ] && ! [[ "$STAGING_SSH_PORT" =~ ^[0-9]+$ ]]; then
+            echo "::error::STAGING_SSH_PORT deve essere numerico"
+            exit 1
+          fi
+          if [ -n "${STAGING_GHCR_USER:-}" ] && ! [[ "$STAGING_GHCR_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::STAGING_GHCR_USER non valido"
+            exit 1
+          fi
+          if [ -n "${STAGING_SMOKE_USERNAME:-}" ] || [ -n "${STAGING_SMOKE_PASSWORD:-}" ]; then
+            if [ -z "${STAGING_SMOKE_USERNAME:-}" ] || [ -z "${STAGING_SMOKE_PASSWORD:-}" ]; then
+              echo "::error::STAGING_SMOKE_USERNAME e STAGING_SMOKE_PASSWORD vanno impostati insieme"
+              exit 1
+            fi
+          fi
+          if ! [[ "$STAGING_BASE_URL" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::STAGING_BASE_URL deve essere un URL https:// valido"
+            exit 1
+          fi
+          api_url="${STAGING_API_URL:-$STAGING_BASE_URL}"
+          if ! [[ "$api_url" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::STAGING_API_URL deve essere un URL https:// valido"
+            exit 1
+          fi
+          if [ -n "${STAGING_HTTP_URL:-}" ] && ! [[ "$STAGING_HTTP_URL" =~ ^http://[^[:space:]]+$ ]]; then
+            echo "::error::STAGING_HTTP_URL deve essere un URL http:// valido"
+            exit 1
+          fi
+          requested_tag="${INPUT_IMAGE_TAG:-}"
+          if [ -n "$requested_tag" ]; then
+            tag="$requested_tag"
+            skip_build=true
+          else
+            tag="sha-${GITHUB_SHA:0:12}"
+            skip_build=false
+          fi
+          if ! [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$tag" = "." ] || [ "$tag" = ".." ]; then
+            echo "::error::image_tag non valido: usare solo lettere, numeri, '.', '_' e '-'"
+            exit 1
+          fi
+          repo_lc="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          if ! [[ "$repo_lc" =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ ]]; then
+            echo "::error::GITHUB_REPOSITORY non valido: $GITHUB_REPOSITORY"
+            exit 1
+          fi
+          {
+            echo "image_tag=$tag"
+            echo "skip_build=$skip_build"
+            echo "api_url=$api_url"
+            echo "backend_repo=ghcr.io/${repo_lc}-backend"
+            echo "frontend_repo=ghcr.io/${repo_lc}-frontend"
+          } >> "$GITHUB_OUTPUT"
+          echo "Tag immagini: $tag (skip_build=$skip_build, api_url=$api_url)"
+
+      - name: Login a GHCR (build e push)
+        if: steps.prep.outputs.skip_build == 'false'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build e push backend
+        if: steps.prep.outputs.skip_build == 'false'
+        env:
+          BACKEND_REPO: ${{ steps.prep.outputs.backend_repo }}
+          IMAGE_TAG: ${{ steps.prep.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          image="${BACKEND_REPO}:${IMAGE_TAG}"
+          docker build -t "$image" .
+          docker push "$image"
+
+      - name: Build e push frontend
+        if: steps.prep.outputs.skip_build == 'false'
+        env:
+          FRONTEND_REPO: ${{ steps.prep.outputs.frontend_repo }}
+          IMAGE_TAG: ${{ steps.prep.outputs.image_tag }}
+          VITE_API_URL: ${{ steps.prep.outputs.api_url }}
+        run: |
+          set -euo pipefail
+          image="${FRONTEND_REPO}:${IMAGE_TAG}"
+          docker build --build-arg "VITE_API_URL=${VITE_API_URL}" -t "$image" frontend
+          docker push "$image"
+
+      - name: Prepara chiave SSH e known_hosts
+        env:
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$HOME/.ssh/staging_key"
+          printf '%s\n' "$STAGING_KNOWN_HOSTS" > "$HOME/.ssh/staging_known_hosts"
+          chmod 600 "$HOME/.ssh/staging_key" "$HOME/.ssh/staging_known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/staging_key" > /dev/null
+
+      - name: Carica compose e script sull'host staging
+        env:
+          STAGING_HOST: ${{ vars.STAGING_HOST }}
+          STAGING_USER: ${{ vars.STAGING_USER }}
+          STAGING_DEPLOY_PATH: ${{ vars.STAGING_DEPLOY_PATH }}
+          STAGING_SSH_PORT: ${{ vars.STAGING_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          port="${STAGING_SSH_PORT:-22}"
+          ssh_opts=(-i "$HOME/.ssh/staging_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/staging_known_hosts" -o ConnectTimeout=20 -p "$port")
+          scp_opts=(-i "$HOME/.ssh/staging_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/staging_known_hosts" -o ConnectTimeout=20 -P "$port")
+          remote="${STAGING_USER}@${STAGING_HOST}"
+          ssh "${ssh_opts[@]}" "$remote" "mkdir -p '${STAGING_DEPLOY_PATH}/docker' '${STAGING_DEPLOY_PATH}/scripts'"
+          scp "${scp_opts[@]}" docker-compose.yml "$remote:${STAGING_DEPLOY_PATH}/docker-compose.yml"
+          scp "${scp_opts[@]}" docker/staging-host.yml "$remote:${STAGING_DEPLOY_PATH}/docker/staging-host.yml"
+          scp "${scp_opts[@]}" scripts/staging-release.sh "$remote:${STAGING_DEPLOY_PATH}/scripts/staging-release.sh"
+          scp "${scp_opts[@]}" scripts/staging-rollback.sh "$remote:${STAGING_DEPLOY_PATH}/scripts/staging-rollback.sh"
+          ssh "${ssh_opts[@]}" "$remote" "chmod 755 '${STAGING_DEPLOY_PATH}/scripts/staging-release.sh' '${STAGING_DEPLOY_PATH}/scripts/staging-rollback.sh'"
+
+      - name: Login GHCR sull'host staging (opzionale)
+        env:
+          STAGING_HOST: ${{ vars.STAGING_HOST }}
+          STAGING_USER: ${{ vars.STAGING_USER }}
+          STAGING_SSH_PORT: ${{ vars.STAGING_SSH_PORT }}
+          STAGING_GHCR_TOKEN: ${{ secrets.STAGING_GHCR_TOKEN }}
+          STAGING_GHCR_USER: ${{ vars.STAGING_GHCR_USER }}
+        run: |
+          set -euo pipefail
+          if [ -z "${STAGING_GHCR_TOKEN:-}" ]; then
+            echo "STAGING_GHCR_TOKEN non impostato: pull anonimo (pacchetti GHCR pubblici)."
+            exit 0
+          fi
+          ghcr_user="${STAGING_GHCR_USER:-$GITHUB_ACTOR}"
+          if ! [[ "$ghcr_user" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::STAGING_GHCR_USER non valido"
+            exit 1
+          fi
+          port="${STAGING_SSH_PORT:-22}"
+          ssh_opts=(-i "$HOME/.ssh/staging_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/staging_known_hosts" -o ConnectTimeout=20 -p "$port")
+          remote="${STAGING_USER}@${STAGING_HOST}"
+          printf '%s\n' "$STAGING_GHCR_TOKEN" | ssh "${ssh_opts[@]}" "$remote" "docker login ghcr.io --username '${ghcr_user}' --password-stdin"
+
+      - name: Release sull'host staging
+        id: release
+        env:
+          STAGING_HOST: ${{ vars.STAGING_HOST }}
+          STAGING_USER: ${{ vars.STAGING_USER }}
+          STAGING_DEPLOY_PATH: ${{ vars.STAGING_DEPLOY_PATH }}
+          STAGING_SSH_PORT: ${{ vars.STAGING_SSH_PORT }}
+          BACKEND_REPO: ${{ steps.prep.outputs.backend_repo }}
+          FRONTEND_REPO: ${{ steps.prep.outputs.frontend_repo }}
+          IMAGE_TAG: ${{ steps.prep.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          port="${STAGING_SSH_PORT:-22}"
+          ssh_opts=(-i "$HOME/.ssh/staging_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/staging_known_hosts" -o ConnectTimeout=20 -p "$port")
+          remote="${STAGING_USER}@${STAGING_HOST}"
+          ssh "${ssh_opts[@]}" "$remote" "STAGING_DEPLOY_DIR='${STAGING_DEPLOY_PATH}' BACKEND_REPO='${BACKEND_REPO}' FRONTEND_REPO='${FRONTEND_REPO}' COMPOSE_PROFILES='ui' STAGING_WAIT_TIMEOUT='180' bash '${STAGING_DEPLOY_PATH}/scripts/staging-release.sh' '${IMAGE_TAG}'"
+
+      - name: Smoke test staging
+        id: smoke
+        env:
+          SMOKE_BASE_URL: ${{ vars.STAGING_BASE_URL }}
+          SMOKE_API_URL: ${{ steps.prep.outputs.api_url }}
+          SMOKE_HTTP_URL: ${{ vars.STAGING_HTTP_URL }}
+          SMOKE_METRICS_TOKEN: ${{ secrets.STAGING_METRICS_TOKEN }}
+          SMOKE_USERNAME: ${{ secrets.STAGING_SMOKE_USERNAME }}
+          SMOKE_PASSWORD: ${{ secrets.STAGING_SMOKE_PASSWORD }}
+          STAGING_CA_PEM: ${{ secrets.STAGING_CA_PEM }}
+        run: |
+          set -euo pipefail
+          if [ -n "${STAGING_CA_PEM:-}" ]; then
+            umask 077
+            ca_path="$RUNNER_TEMP/staging-ca.pem"
+            printf '%s\n' "$STAGING_CA_PEM" > "$ca_path"
+            export SMOKE_CA_FILE="$ca_path"
+          fi
+          node scripts/smoke-test.js --json
+
+      - name: Rollback staging (smoke fallito)
+        id: rollback
+        if: failure() && steps.release.outcome == 'success'
+        env:
+          STAGING_HOST: ${{ vars.STAGING_HOST }}
+          STAGING_USER: ${{ vars.STAGING_USER }}
+          STAGING_DEPLOY_PATH: ${{ vars.STAGING_DEPLOY_PATH }}
+          STAGING_SSH_PORT: ${{ vars.STAGING_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          port="${STAGING_SSH_PORT:-22}"
+          ssh_opts=(-i "$HOME/.ssh/staging_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/staging_known_hosts" -o ConnectTimeout=20 -p "$port")
+          remote="${STAGING_USER}@${STAGING_HOST}"
+          ssh "${ssh_opts[@]}" "$remote" "STAGING_DEPLOY_DIR='${STAGING_DEPLOY_PATH}' COMPOSE_PROFILES='ui' STAGING_WAIT_TIMEOUT='180' bash '${STAGING_DEPLOY_PATH}/scripts/staging-rollback.sh'"
+
+      - name: Riepilogo deploy
+        if: always()
+        env:
+          IMAGE_TAG: ${{ steps.prep.outputs.image_tag }}
+          IMAGE_SKIP_BUILD: ${{ steps.prep.outputs.skip_build }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Deploy staging"
+            echo ""
+            echo "- Tag: \`${IMAGE_TAG:-n/d}\` (build: $([ "${IMAGE_SKIP_BUILD:-}" = "true" ] && echo 'saltata' || echo 'eseguita'))"
+            echo "- Release: ${{ steps.release.outcome || 'skipped' }}"
+            echo "- Smoke: ${{ steps.smoke.outcome || 'skipped' }}"
+            echo "- Rollback: ${{ steps.rollback.outcome || 'skipped' }}"
+          } >> "$GITHUB_STEP_SUMMARY"

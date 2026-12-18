@@ -7,6 +7,7 @@ const AIAnalysisService = require('../services/aiAnalysisService');
 const { analyzeData } = require('../services/geminiService');
 const logger = require('../utils/logger');
 const auditService = require('../services/auditService');
+const notificationService = require('../services/notificationService');
 
 const { uploadDroneImage } = require('../utils/droneUtils');
 const fireWorkflow = require('../services/fireWorkflowService');
@@ -372,9 +373,19 @@ const updateDroneStatus = async (req, res, next) => {
       }
     }
 
-    // Notifica batteria bassa (placeholder per il canale di notifica reale)
+    // Batteria bassa: oltre al log, usa il canale di notifica configurato
+    // (EMAIL_*); se non configurato il servizio degrada senza bloccare l'update.
     if (typeof batteryLevel === 'number' && batteryLevel < 20) {
       logger.warn(`Drone ${id} battery low: ${batteryLevel}%`);
+      try {
+        await notificationService.sendAlert({
+          message: `Drone ${drone.identifier || drone.id} battery low: ${batteryLevel}%`,
+          areaId: drone.areaId ?? null,
+          severity: 'high',
+        });
+      } catch (notifyError) {
+        logger.warn(`Low battery notification failed: ${notifyError.message}`);
+      }
     }
 
     res.json({ drone, aiAnalysis });
@@ -382,6 +393,23 @@ const updateDroneStatus = async (req, res, next) => {
     next(error);
   }
 };
+
+// URL del feed video configurabile: {id} viene sostituito con l'identificativo
+// del drone (o la PK). Senza configurazione non inventiamo URL fittizi.
+function buildVideoFeedUrl(drone) {
+  const template = typeof process.env.DRONE_VIDEO_FEED_URL_TEMPLATE === 'string'
+    ? process.env.DRONE_VIDEO_FEED_URL_TEMPLATE.trim()
+    : '';
+  if (!template) return null;
+  const id = encodeURIComponent(String(drone.identifier || drone.id));
+  try {
+    const parsed = new URL(template.replace(/\{id\}/g, id));
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 // Get real-time data from a specific drone
 const getRealtimeData = async (req, res, next) => {
@@ -391,12 +419,11 @@ const getRealtimeData = async (req, res, next) => {
     if (!drone) {
       return res.status(404).json({ error: 'Drone not found' });
     }
-    // Simulate obtaining real-time data
     const realtimeData = {
       location: drone.location,
       batteryLevel: drone.batteryLevel,
-      videoFeed: `https://drone-video-feed.com/${droneId}`, // this site should be the front-end part for firefighters the site is just an example.
-      sensorData: drone.lastSensorData,
+      videoFeed: buildVideoFeedUrl(drone),
+      sensorData: null,
     };
     // Dati meteo per la posizione del drone (opzionale/graceful): la funzione
     // dedicata non è esposta dal WeatherService, quindi se non disponibile
@@ -581,6 +608,7 @@ module.exports = {
   assignDronesToFires,
   updateDroneStatus,
   getRealtimeData,
+  buildVideoFeedUrl,
   getDroneHistory,
   releaseExtinguishingAgent,
   uploadImage,
