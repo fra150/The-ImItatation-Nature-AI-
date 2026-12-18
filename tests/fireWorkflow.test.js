@@ -163,18 +163,71 @@ describe('fire workflow service (detect -> create -> dispatch)', () => {
     expect(result).toBeNull();
   });
 
-  test('resolveFireOnAgentRelease su un incendio già estinto ritorna null (idempotente)', async () => {
+  test('resolveFireOnAgentRelease su un incendio già estinto libera il drone orfano (idempotente)', async () => {
+    const endTime = new Date('2026-01-02T10:00:00.000Z');
     const fire = await FireEvent.create({
       areaId: area.id,
       location: 'Test',
       severity: 'low',
       status: 'extinguished',
-      startTime: new Date(),
-      endTime: new Date(),
+      startTime: new Date('2026-01-01T10:00:00.000Z'),
+      endTime,
     });
-    const drone = await Drone.create({ model: 'DJI-Done', status: 'in_use', fireEventId: fire.id });
+    const drone = await Drone.create({
+      model: 'DJI-Done', status: 'in_use', action: 'extinguish', fireEventId: fire.id,
+    });
     const result = await fireWorkflow.resolveFireOnAgentRelease(drone);
     expect(result).toBeNull();
+    await drone.reload();
+    expect(drone.toJSON()).toMatchObject({
+      status: 'available', action: 'patrol', fireEventId: null,
+    });
+    const stored = await FireEvent.findByPk(fire.id);
+    expect(stored.status).toBe('extinguished');
+    expect(new Date(stored.endTime).toISOString()).toBe(endTime.toISOString());
+
+    const again = await fireWorkflow.resolveFireOnAgentRelease(drone);
+    expect(again).toBeNull();
+    await drone.reload();
+    expect(drone.toJSON()).toMatchObject({
+      status: 'available', action: 'patrol', fireEventId: null,
+    });
+  });
+
+  test('createFireEvent ricava le coordinate da una location numerica "lat,lng"', async () => {
+    const fire = await fireWorkflow.createFireEvent({
+      areaId: area.id,
+      location: ' 37.5, 15.25 ',
+    });
+    expect(fire.location).toBe('37.5, 15.25');
+    expect(fire.latitude).toBeCloseTo(37.5);
+    expect(fire.longitude).toBeCloseTo(15.25);
+  });
+
+  test('un incendio già assegnato non riceve un secondo drone', async () => {
+    const fire = await fireWorkflow.createFireEvent({
+      areaId: area.id,
+      latitude: 37,
+      longitude: 15,
+    });
+    const first = await Drone.create({
+      model: 'DJI-One',
+      status: 'available',
+      location: { latitude: 37, longitude: 15 },
+    });
+    const second = await Drone.create({
+      model: 'DJI-Two',
+      status: 'available',
+      location: { latitude: 37.1, longitude: 15.1 },
+    });
+
+    expect(await fireWorkflow.assignDroneToFireEvent(first, fire)).not.toBeNull();
+    expect(await fireWorkflow.assignDroneToFireEvent(second, fire)).toBeNull();
+
+    await first.reload();
+    await second.reload();
+    expect(first.toJSON()).toMatchObject({ status: 'in_use', fireEventId: fire.id });
+    expect(second.toJSON()).toMatchObject({ status: 'available', fireEventId: null });
   });
 });
 

@@ -17,9 +17,19 @@ router.get('/', async (_req, res, next) => {
       Drone.findAll({ attributes: ['id', 'identifier', 'model', 'online', 'lastSeenAt', 'batteryLevel'], order: [['id', 'ASC']] }),
       Sensor.findAll({ attributes: ['id', 'name', 'type', 'status', 'createdAt'], order: [['id', 'ASC']] }),
     ]);
+    const keyCounts = new Map();
+    for (const drone of drones) {
+      const key = gateway.droneKey(drone);
+      keyCounts.set(key, (keyCounts.get(key) || 0) + 1);
+    }
     res.json({
       mqtt: gateway.getConnectionStatus(), bridgeEnabled: bridgeEnabled(),
-      drones: drones.map(d => ({ ...d.toJSON(), topic: gateway.topics.droneTelemetry(d.identifier || d.id) })),
+      drones: drones.map(drone => {
+        const key = gateway.droneKey(drone);
+        const topic = gateway.topics.droneTelemetry(key);
+        const usable = keyCounts.get(key) === 1 && gateway.parseTopic(topic);
+        return { ...drone.toJSON(), topic: usable ? topic : null };
+      }),
       sensors: sensors.map(s => {
         const last = gateway.getSensorReading(s.id);
         return {
@@ -55,7 +65,12 @@ router.post('/:domain/:id/telemetry', requireRole('admin', 'operator'), async (r
       : await gateway.handleSensorTelemetry(Number(id), data, { monitorOnly: true });
     if (!result) return res.status(404).json({ error: 'Dispositivo non registrato' });
     res.json({ domain, id: Number(id), data, receivedAt: new Date() });
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (error.code === 'DRONE_KEY_CONFLICT') {
+      return res.status(409).json({ error: 'Identificativo dispositivo ambiguo' });
+    }
+    next(error);
+  }
 });
 
 module.exports = router;

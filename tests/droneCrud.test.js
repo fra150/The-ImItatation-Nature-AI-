@@ -76,6 +76,33 @@ describe('Droni CRUD — console ops (SQLite in-memory)', () => {
     expect(res.body.error).toMatch(/model/i);
   });
 
+  test('POST e PATCH rifiutano conflitti tra identifier e PK di un drone senza identifier', async () => {
+    const first = await createDrone({ identifier: null });
+    const second = await createDrone({ identifier: 'NO-CONFLICT' });
+    const identifier = String(first.id);
+    await request(app).post('/drones').set(bearer(operatorToken))
+      .send({ model: 'Collision', identifier }).expect(409);
+    await request(app).patch(`/drones/${second.id}`).set(bearer(operatorToken))
+      .send({ identifier }).expect(409);
+    expect((await second.reload()).identifier).toBe('NO-CONFLICT');
+    expect(await Drone.count({ where: { identifier } })).toBe(0);
+
+    await createDrone({ identifier: String(second.id) });
+    await request(app).patch(`/drones/${second.id}`).set(bearer(operatorToken))
+      .send({ identifier: null }).expect(409);
+    expect((await second.reload()).identifier).toBe('NO-CONFLICT');
+  });
+
+  test.each([{ identifier: 'invalid/id' }, { identifier: '+' }, { areaId: 999999 }, { areaId: true }])(
+    'POST e PATCH rifiutano dati di registro non validi %j', async data => {
+      const drone = await createDrone();
+      await request(app).post('/drones').set(bearer(operatorToken))
+        .send({ model: 'Demo', ...data }).expect(400);
+      await request(app).patch(`/drones/${drone.id}`).set(bearer(operatorToken))
+        .send(data).expect(400);
+    },
+  );
+
   test('POST /drones: crea con i campi reali (identifier/status/areaId/payloadCapacity)', async () => {
     const res = await request(app)
       .post('/drones')
@@ -101,6 +128,35 @@ describe('Droni CRUD — console ops (SQLite in-memory)', () => {
     const stored = await Drone.findByPk(res.body.id);
     expect(stored).not.toBeNull();
     expect(stored.identifier).toBe('OPS-NEW-1');
+  });
+
+  test('PUT stato convalida i singoli campi senza cancellare quelli omessi', async () => {
+    const drone = await createDrone({ batteryLevel: 82, location: { latitude: 0, longitude: 0 } });
+    const put = data => request(app).put(`/drones/${drone.id}/status`).set(bearer(operatorToken)).send(data);
+    for (const data of [{}, { status: 'invalid' }, { batteryLevel: true }, { batteryLevel: 101 },
+      { location: { latitude: 96, longitude: 1 } }, { location: { latitude: 1 } }]) {
+      await put(data).expect(400);
+    }
+    await put({ status: 'maintenance' }).expect(200);
+    expect((await drone.reload()).toJSON()).toMatchObject({
+      status: 'maintenance', location: { latitude: 0, longitude: 0 }, batteryLevel: 82,
+    });
+    await put({ batteryLevel: 67.7 }).expect(200);
+    expect((await drone.reload()).batteryLevel).toBe(68);
+  });
+
+  test('PUT stato accetta solo sensorData senza modificare il drone', async () => {
+    const drone = await createDrone({ identifier: 'OPS-SENSOR-ONLY', batteryLevel: 82, status: 'available' });
+    const res = await request(app)
+      .put(`/drones/${drone.id}/status`)
+      .set(bearer(operatorToken))
+      .send({ sensorData: { temperature: 42 } });
+
+    expect(res.status).toBe(200);
+    expect(res.body.drone.id).toBe(drone.id);
+    expect(res.body.drone.batteryLevel).toBe(82);
+    const reloaded = await Drone.findByPk(drone.id);
+    expect(reloaded.toJSON()).toMatchObject({ status: 'available', batteryLevel: 82 });
   });
 
   test('POST /drones: identifier duplicato -> 409', async () => {

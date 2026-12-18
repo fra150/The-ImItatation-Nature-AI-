@@ -17,7 +17,7 @@ const { normalizeReading } = require('./deviceReadings');
 const logger = require('../utils/logger');
 const realtime = require('./realtimeService');
 const fireWorkflow = require('./fireWorkflowService');
-const { Drone, DroneData, Sensor } = require('../models');
+const { Drone, DroneData, Sensor, FireEvent } = require('../models');
 
 // Soglie di rilevamento incendio da telemetria sensore (override via env).
 const FIRE_TEMP_THRESHOLD = Number(process.env.FIRE_TEMP_THRESHOLD || 60); // °C
@@ -67,6 +67,21 @@ let subscribed = false;
 const sensorReadings = new Map();
 const MAX_SENSOR_READINGS = 2048;
 
+// Gli eventi MQTT non attendono il completamento dell'handler precedente.
+// Accoda lettura e scrittura per dispositivo anche quando l'operazione
+// precedente fallisce. fleetTransaction serializza le transazioni SQLite.
+const pending = new Map();
+async function inOrder(key, operation) {
+  const previous = pending.get(key) || Promise.resolve();
+  const current = previous.then(operation, operation);
+  pending.set(key, current);
+  try {
+    return await current;
+  } finally {
+    if (pending.get(key) === current) pending.delete(key);
+  }
+}
+
 function getSensorReading(id) {
   return sensorReadings.get(String(id)) || null;
 }
@@ -77,11 +92,34 @@ function getConnectionStatus() {
 }
 let offlineWatchdogTimer = null;
 
+// Per i droni privi di identifier la chiave dello storico coincide con la PK.
+// La UNIQUE su identifier da sola non rileva una collisione con questo fallback.
+function droneKey(drone) {
+  return drone.identifier || String(drone.id);
+}
+
+async function hasDroneKeyConflict(drone, transaction) {
+  const key = droneKey(drone);
+  if (!/^[1-9]\d{0,9}$/.test(key) || Number(key) > 2147483647) return false;
+  const options = { attributes: ['id', 'identifier'], transaction };
+  const other = drone.identifier
+    ? await Drone.findByPk(Number(key), options)
+    : await Drone.findOne({ ...options, where: { identifier: key } });
+  return Boolean(other && other.id !== drone.id && droneKey(other) === key);
+}
+
 // Trova un drone dal riferimento del topic: prima per identifier, poi per PK
 // numerica (così funziona sia "SKYDIO-01" sia "7").
-async function findDrone(ref) {
-  let drone = await Drone.findOne({ where: { identifier: ref } });
-  if (!drone && /^\d+$/.test(String(ref)) && Number(ref) <= 2147483647) drone = await Drone.findByPk(Number(ref));
+async function findDrone(ref, transaction, byPk = false) {
+  const options = transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {};
+  let drone = byPk ? null : await Drone.findOne({ ...options, where: { identifier: String(ref) } });
+  if (!drone && /^\d+$/.test(String(ref)) && Number(ref) <= 2147483647) {
+    drone = await Drone.findByPk(Number(ref), options);
+  }
+  if (drone && await hasDroneKeyConflict(drone, transaction)) {
+    if (byPk) throw Object.assign(new Error('Ambiguous device identifier'), { code: 'DRONE_KEY_CONFLICT' });
+    return null;
+  }
   return drone;
 }
 
@@ -91,47 +129,35 @@ const num = (v) => (Number.isFinite(v) ? v : undefined);
 async function handleDroneTelemetry(ref, data = {}, { byPk = false } = {}) {
   data = normalizeReading('drones', data);
   if (!data) return null;
-  const drone = byPk ? await Drone.findByPk(ref) : await findDrone(ref);
-  if (!drone) {
-    logger.warn(`IoT: telemetry from unknown drone "${ref}" ignored`);
-    return null;
-  }
-  const lat = num(data.latitude);
-  const lng = num(data.longitude);
-  const alt = num(data.altitude);
-  const spd = num(data.speed);
-  const battery = num(data.batteryLevel);
-  const signal = num(data.signalStrength);
-  const link = num(data.linkQuality);
-  if (lat !== undefined && lng !== undefined) drone.location = { latitude: lat, longitude: lng };
-  if (battery !== undefined) drone.batteryLevel = battery;
-  if (alt !== undefined) drone.altitude = alt;
-  if (spd !== undefined) drone.speed = spd;
-  if (num(data.heading) !== undefined) drone.heading = data.heading;
-  if (signal !== undefined) drone.signalStrength = signal;
-  if (link !== undefined) drone.linkQuality = link;
-  if (num(data.latencyMs) !== undefined) drone.latencyMs = data.latencyMs;
-  drone.lastSeenAt = new Date();
-  drone.online = true;
-  // Il watchdog potrebbe aver cambiato il flag dopo la SELECT.
-  drone.changed('online', true);
-  await drone.save();
+  return inOrder(`drone:${ref}`, () => saveDroneTelemetry(ref, data, byPk));
+}
 
-  // Storico (drone_data): il modello richiede lat/lng/alt/speed non-null, così
-  // scriviamo una riga solo quando QUESTO messaggio li porta tutti — non
-  // quando arriva un ping parziale (es. solo batteria). Un vero drone/il SITL
-  // manda sempre il set completo a ogni tick, quindi in pratica è la norma.
-  if (lat !== undefined && lng !== undefined && alt !== undefined && spd !== undefined) {
-    await DroneData.create({
-      droneId: drone.identifier || String(drone.id),
-      latitude: lat,
-      longitude: lng,
-      altitude: alt,
-      speed: spd,
-      batteryLevel: battery,
-      signalStrength: signal,
-      linkQuality: link,
-    });
+async function saveDroneTelemetry(ref, data, byPk) {
+  const drone = await fireWorkflow.fleetTransaction(async transaction => {
+    const current = await findDrone(ref, transaction, byPk);
+    if (!current) return null;
+    // data contiene solo le misure già ammesse da normalizeReading.
+    const { latitude, longitude, ...measures } = data;
+    if (latitude !== undefined) current.location = { latitude, longitude };
+    current.set(measures);
+    current.lastSeenAt = new Date();
+    current.online = true;
+    current.changed('online', true);
+    await current.save({ transaction });
+
+    // Snapshot e storico devono essere confermati insieme, prima del broadcast.
+    const { altitude, speed, batteryLevel, signalStrength, linkQuality } = data;
+    if (latitude !== undefined && altitude !== undefined && speed !== undefined) {
+      await DroneData.create({
+        droneId: droneKey(current), latitude, longitude, altitude, speed,
+        batteryLevel, signalStrength, linkQuality,
+      }, { transaction });
+    }
+    return current;
+  });
+  if (!drone) {
+    logger.warn(`IoT: telemetry from unknown or ambiguous drone "${ref}" ignored`);
+    return null;
   }
 
   if (typeof data.batteryLevel === 'number' && data.batteryLevel < 20) {
@@ -162,19 +188,26 @@ async function handleDroneStatus(ref, data = {}) {
   if (data.action !== undefined && !Drone.rawAttributes.action.values.includes(data.action)) return null;
   if (data.online !== undefined && typeof data.online !== 'boolean') return null;
   if (!data.status && !data.action && data.online === undefined) return null;
-  const drone = await findDrone(ref);
+  return inOrder(`drone:${ref}`, () => saveDroneStatus(ref, data));
+}
+
+async function saveDroneStatus(ref, data) {
+  const drone = await fireWorkflow.fleetTransaction(async transaction => {
+    const current = await findDrone(ref, transaction);
+    if (!current) return null;
+    if (data.status) current.status = data.status;
+    if (data.action) current.action = data.action;
+    if (typeof data.online === 'boolean') {
+      current.online = data.online;
+      current.changed('online', true);
+    }
+    current.lastSeenAt = new Date();
+    return current.save({ transaction });
+  });
   if (!drone) {
-    logger.warn(`IoT: status from unknown drone "${ref}" ignored`);
+    logger.warn(`IoT: status from unknown or ambiguous drone "${ref}" ignored`);
     return null;
   }
-  if (data.status) drone.status = data.status;
-  if (data.action) drone.action = data.action;
-  if (typeof data.online === 'boolean') {
-    drone.online = data.online;
-    drone.changed('online', true);
-  }
-  drone.lastSeenAt = new Date();
-  await drone.save();
   realtime.emitDroneUpdate(drone);
   return drone;
 }
@@ -207,8 +240,11 @@ async function checkOfflineDrones(timeoutMs = DRONE_OFFLINE_TIMEOUT_MS) {
 
 // --- Handler ack comando ----------------------------------------------------
 async function handleDroneAck(ref, data = {}) {
-  logger.info(`IoT: drone ${ref} ack ${data.command || '?'} -> ${data.result || 'ok'}`);
-  realtime.emit('drone:ack', { ...data, droneId: ref });
+  const { command, result, ts } = data || {};
+  const valid = value => typeof value === 'string' && value.trim() && value.length <= 255;
+  if (!valid(command) || !valid(result) || (ts !== undefined && !Number.isFinite(ts))) return false;
+  if (!await findDrone(ref)) return false;
+  realtime.emit('drone:ack', { command, result, ts, droneId: ref });
   return true;
 }
 
@@ -218,6 +254,10 @@ async function handleDroneAck(ref, data = {}) {
 async function handleSensorTelemetry(ref, data = {}, { monitorOnly = false } = {}) {
   data = normalizeReading('sensors', data);
   if (!data) return null;
+  return inOrder(`sensor:${ref}`, () => recordSensorReading(ref, data, monitorOnly));
+}
+
+async function recordSensorReading(ref, data, monitorOnly) {
   const sensor = await Sensor.findByPk(ref);
   if (!sensor) {
     logger.warn(`IoT: telemetry from unknown sensor "${ref}" ignored`);
@@ -229,18 +269,29 @@ async function handleSensorTelemetry(ref, data = {}, { monitorOnly = false } = {
   sensorReadings.set(id, Object.freeze({ data: Object.freeze({ ...data }), receivedAt }));
   if (sensorReadings.size > MAX_SENSOR_READINGS) sensorReadings.delete(sensorReadings.keys().next().value);
   realtime.emit('sensor:reading', { ...data, sensorId: sensor.id, type: sensor.type, receivedAt });
-  if (monitorOnly) return { sensor, fire: null };
+  if (monitorOnly || sensor.status !== 'active') return { sensor, fire: null };
 
   const hot = sensor.type === 'thermal' && num(data.temperature) > FIRE_TEMP_THRESHOLD;
   const smoky = num(data.smokeLevel) > FIRE_SMOKE_THRESHOLD;
   if (!hot && !smoky) return { sensor, fire: null };
 
-  const loc = sensor.location || {};
+  const loc = fireWorkflow.parseCoords(sensor.location);
+  if (sensor.AreaId == null || !loc) {
+    logger.warn(`IoT: missing area or invalid location for sensor ${sensor.id}`);
+    return { sensor, fire: null };
+  }
+  // Anche dopo una riconnessione, le successive misure sopra soglia dello
+  // stesso sensore aggiornano il monitor ma non duplicano un incendio aperto.
+  const open = await FireEvent.findOne({
+    attributes: ['id'],
+    where: { areaId: sensor.AreaId, detectedBySensorId: sensor.id, status: fireWorkflow.ACTIVE_FIRE_STATUSES },
+  });
+  if (open) return { sensor, fire: null };
   logger.warn(`IoT: possible fire from sensor ${sensor.id} (${sensor.type})`);
   const result = await fireWorkflow.detectAndDispatch({
     areaId: sensor.AreaId,
-    latitude: num(loc.latitude),
-    longitude: num(loc.longitude),
+    latitude: loc.latitude,
+    longitude: loc.longitude,
     severity: hot && smoky ? 'high' : 'medium',
     detectedBySensorId: sensor.id,
     description: `Rilevato da sensore ${sensor.name || sensor.id}`,
@@ -348,7 +399,7 @@ function init(client) {
       client.subscribe([...subs], (error, granted) => {
         if (generation !== current || client !== activeClient) return;
         subscribed = !error && Array.isArray(granted) &&
-          subs.every(topic => granted.some(item => item.topic === topic && [0, 1, 2].includes(item.qos)));
+          subs.every(topic => granted.some(item => item?.topic === topic && [0, 1, 2].includes(item.qos)));
         if (!subscribed) logger.warn('IoT: failed to subscribe to all topics');
       });
     } catch {
@@ -389,6 +440,8 @@ function _reset() {
 
 module.exports = {
   topics,
+  droneKey,
+  hasDroneKeyConflict,
   parseTopic,
   init,
   getClient,

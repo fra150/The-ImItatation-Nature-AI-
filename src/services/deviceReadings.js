@@ -14,7 +14,8 @@ const fields = {
 };
 
 function normalizeReading(domain, data) {
-  if (!Object.hasOwn(fields, domain) || !data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (typeof domain !== 'string' || !Object.hasOwn(fields, domain)) return null;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const reading = {};
   for (const [field, [min, max]] of Object.entries(fields[domain])) {
     if (!Object.hasOwn(data, field)) continue;

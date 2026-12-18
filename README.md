@@ -25,7 +25,7 @@ Forest fires cause irreparable environmental damage, endanger lives, and release
 
 ## What Actually Works Today
 
-Everything below is backed by an automated suite (`npm test`: **31 suites, 220 tests**), a production build, and **8 Playwright E2E tests** that exercise the real UI + API + SQLite stack.
+Everything below is backed by an automated suite (`npm test`: **40 suites, 399 tests**), a production build, and **16 Playwright E2E tests** that exercise the real UI + API + SQLite stack.
 
 - **Backend (Node/Express + Sequelize)**: JWT access tokens, revocable refresh tokens in **HttpOnly cookies** with atomic rotation and reuse-detection, RBAC (`admin`, `operator`, `viewer`), append-only audit log, brute-force rate limiting on auth plus an API limiter, and full CRUD for areas, sensors, drones, fire events, missions, incidents, weather and forest data. SQLite by default; **PostgreSQL** for production.
 - **HTTP hardening**: Helmet/CSP, CORS allowlist, Origin guard for mutations, body-size limit, request-id correlation, structured access logs, `/health`, `/health/live`, `/health/ready`, graceful shutdown.
@@ -77,10 +77,13 @@ cp .env.example .env
 # At minimum set JWT_SECRET. Everything else has a working default or degrades
 # gracefully (SQLite, no Earth Engine, no Gemini, no MQTT).
 
-npm run seed   # demo data: users, areas, sensors, drones, fire events
-npm test       # 31 suites / 220 tests
+# Destructive reset. Only use a disposable demo database.
+npm run seed   # demo users, areas, sensors, drones and fire events
+npm test       # 40 suites / 399 tests
 npm start      # or `npm run dev` for auto-reload
 ```
+
+`npm run seed` drops and recreates the application tables. It requires `ALLOW_SEED=1` in production and for any non-SQLite database, including one selected through `DATABASE_URL`. Check the target database before running it.
 
 The server starts even without a reachable database or external API key — `/health` and the route surface stay up, and each integration degrades independently. In production set `DB_REQUIRED=true` so a missing database fails the boot instead of serving a broken API.
 

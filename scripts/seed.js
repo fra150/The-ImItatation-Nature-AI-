@@ -2,17 +2,24 @@
 // incendio). Uso: `npm run seed`. Resetta le tabelle (force) e le ripopola.
 // Gira sul DB configurato in .env (default: SQLite -> database.sqlite).
 require('dotenv').config();
-if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SEED !== '1') {
+const allowSeed = process.env.ALLOW_SEED === '1';
+if (process.env.NODE_ENV === 'production' && !allowSeed) {
   console.error('⛔ seed bloccato in production (imposta ALLOW_SEED=1 per forzarlo)');
   process.exit(1);
 }
 const bcrypt = require('bcrypt');
 const { sequelize } = require('../src/config/database');
+// DATABASE_URL basta a selezionare un database remoto anche in sviluppo.
+const dialect = sequelize.getDialect();
+if (dialect !== 'sqlite' && !allowSeed) {
+  console.error(`seed bloccato su ${dialect}. Il reset distruttivo richiede ALLOW_SEED=1.`);
+  process.exit(1);
+}
 const { Area, Sensor, Drone, FireEvent, User, WeatherData } = require('../src/models');
 const ForestData = require('../src/models/forestModel');
 
 async function seed() {
-  console.log(`Seeding database (dialect=${process.env.DB_DIALECT || 'sqlite'})...`);
+  console.log(`Seeding database (dialect=${dialect})...`);
   await sequelize.sync({ force: true });
 
   // --- Utenti (password: Password123!) ---

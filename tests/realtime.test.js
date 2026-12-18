@@ -64,6 +64,14 @@ describe('realtimeService — auth JWT sull\'handshake del socket', () => {
     expect(err.message).toMatch(/unauthorized/);
   });
 
+  test.each([{ id: 1 }, { role: 'admin' }, { id: 1, role: 'other' }, { id: 0, role: 'viewer' }])(
+    'rifiuta sessioni firmate con identità o ruolo non validi %j', claims => {
+      const { socket, err } = call(jwt.sign(claims, environment.jwtSecret));
+      expect(err).toBeInstanceOf(Error);
+      expect(socket.user).toBeUndefined();
+    },
+  );
+
   test('accetta un JWT valido e attacca lo user al socket', () => {
     const token = jwt.sign({ id: 42, role: 'admin' }, environment.jwtSecret);
     const { socket, err } = call(token);

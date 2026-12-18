@@ -48,6 +48,7 @@ function Stream({ inventory, enabled }) {
   function stop() {
     const run = active.current;
     active.current = null;
+    run?.controller.abort();
     clearTimeout(run?.timer);
     run?.connection?.disconnect().catch(() => {});
   }
@@ -62,7 +63,7 @@ function Stream({ inventory, enabled }) {
 
   async function start() {
     if (!allowed || active.current) return;
-    const run = {};
+    const run = { controller: new AbortController() };
     active.current = run;
     setError('');
     setReadings([]);
@@ -84,7 +85,7 @@ function Stream({ inventory, enabled }) {
       if (data) {
         try {
           const result = await api(demo ? endpoint + '/preview' : endpoint + '/' + domain + '/' + id + '/telemetry',
-            { method: 'POST', body: demo ? { domain, data } : data });
+            { method: 'POST', body: demo ? { domain, data } : data, signal: run.controller.signal });
           if (!current()) return;
           setReadings(previous => [result, ...previous].slice(0, 6));
           setError('');
@@ -97,7 +98,7 @@ function Stream({ inventory, enabled }) {
     }
     if (demo) return flush();
     const options = {
-      profile, systemId: Number(systemId), baudRate: Number(baudRate),
+      profile, systemId: Number(systemId), baudRate: Number(baudRate), signal: run.controller.signal,
       onReading: data => { if (current()) pending = { ...pending, ...data }; },
       onDisconnect: () => finish('Dispositivo disconnesso.'),
       onError: () => { if (current()) setError('Lettura non valida. Controlla il formato del dispositivo.'); },
@@ -178,18 +179,20 @@ export default function ConnectionsPanel({canMutate, refreshKey}) {
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    let closed = false, timer;
+    let timer;
+    const controller = new AbortController();
+    const { signal } = controller;
     async function load() {
       try {
-        const data = await api(endpoint);
-        if (!closed) { setInventory(data); setError(''); }
+        const data = await api(endpoint, { signal });
+        if (!signal.aborted) { setInventory(data); setError(''); }
       } catch (e) {
-        if (!closed) setError(e.message);
+        if (!signal.aborted) setError(e.message);
       }
-      if (!closed) timer = setTimeout(load, 15000);
+      if (!signal.aborted) timer = setTimeout(load, 15000);
     }
     load();
-    return () => { closed = true; clearTimeout(timer); };
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [refreshKey,retry]);
   const broker = inventory?.mqtt;
   const enabled = !!(canMutate && inventory?.bridgeEnabled);
@@ -213,7 +216,7 @@ export default function ConnectionsPanel({canMutate, refreshKey}) {
           const time = drone ? item.lastSeenAt : item.last?.receivedAt;
           return <div key={item.topic+':'+item.id} className="device-row">
             {drone ? <Drone/> : <RadioTower/>}
-            <div><strong>{nameOf(item)}</strong><code>{item.topic}</code></div>
+            <div><strong>{nameOf(item)}</strong><code>{item.topic || 'Topic MQTT non disponibile'}</code></div>
             <div>{drone ? (item.online ? 'Online' : 'Offline') : item.last
               ? Object.entries(item.last.data).map(([k,v])=>(labels[k] || k)+' '+number.format(v)).join(' · ') : 'In attesa'}
               <small>{time ? fmtDateTime(time) : 'Nessuna lettura'}</small>

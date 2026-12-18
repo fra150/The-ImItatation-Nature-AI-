@@ -56,6 +56,34 @@ test('richiede contesto sicuro e supporto per il profilo', async () => {
   await assert.rejects(observer('serial').connect(), /non disponibile/);
 });
 
+test('Stop durante la scelta Bluetooth o USB impedisce l’apertura tardiva', async () => {
+  let opened = 0;
+  browser({
+    bluetooth: { requestDevice: async () => Object.assign(new EventTarget(), { gatt: { connect() { opened++; } } }) },
+    serial: { requestPort: async () => ({ open() { opened++; } }) },
+  });
+  for (const profile of ['battery', 'serial']) {
+    const controller = new AbortController();
+    const attempt = connectDevice({ profile, signal: controller.signal });
+    controller.abort();
+    await assert.rejects(attempt, { name: 'AbortError' });
+  }
+  assert.equal(opened, 0);
+});
+
+test('Stop mentre GATT si collega libera il dispositivo prima di leggere', async () => {
+  const ble = simulateBLE();
+  const controller = new AbortController();
+  const connect = ble.device.gatt.connect;
+  ble.device.gatt.connect = () => {
+    controller.abort();
+    return connect();
+  };
+  await assert.rejects(connectDevice({ profile: 'battery', signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(ble.device.gatt.connected, false);
+  assert.deepEqual(ble.calls, [0x180f]);
+});
+
 test('temperatura BLE con segno e centesimi, stop manuale idempotente', async () => {
   const ble = simulateBLE(new DataView(Uint8Array.of(0x9c, 0xff).buffer));
   const result = observer('temperature');
@@ -103,6 +131,17 @@ test('Nordic UART accetta notifiche intere e UTF-8 frammentato, ignora overflow'
   ble.notify(utf.subarray(10));
   ble.notify(bytes('a'.repeat(4097) + '{"speed":77}\n{"speed":2}\n'));
   assert.deepEqual(result.values, [{ temperature: 0 }, { unit: '°C' }, { speed: 1 }, { speed: 2 }]);
+  assert.equal(result.errors.length, 1);
+  await connection.disconnect();
+});
+
+test('overflow BLE senza newline non blocca le notifiche successive', async () => {
+  const ble = simulateBLE();
+  const result = observer('uart');
+  const connection = await result.connect();
+  ble.notify(bytes('x'.repeat(4097)));
+  ble.notify(bytes('{"speed":5}'));
+  assert.deepEqual(result.values, [{ speed: 5 }]);
   assert.equal(result.errors.length, 1);
   await connection.disconnect();
 });

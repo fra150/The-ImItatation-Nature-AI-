@@ -35,7 +35,14 @@ function readCsrfToken() {
   // Un'altra tab può aver ruotato il token. Il cookie condiviso ha priorità.
   if (typeof document === 'undefined') return csrfTokenMemory;
   const prefix = CSRF_COOKIE + '=';
-  const entry = document.cookie.split(/;\s*/).find((item) => item.startsWith(prefix));
+  let cookies;
+  try {
+    cookies = document.cookie;
+  } catch {
+    // Il browser può impedire l'accesso a document.cookie.
+    return csrfTokenMemory;
+  }
+  const entry = cookies.split(/;\s*/).find((item) => item.startsWith(prefix));
   if (!entry) return csrfTokenMemory;
   try {
     return decodeURIComponent(entry.slice(prefix.length)) || null;
@@ -93,13 +100,20 @@ function clearSession() {
 // disponibile: due tab che partono insieme condividono lo stesso cookie, e due
 // refresh concorrenti farebbero scattare la reuse-detection lato server.
 // Senza Web Locks resta il single-flight per tab.
-function withRefreshLock(fn) {
-  if (
-    typeof navigator !== 'undefined'
-    && navigator.locks
-    && typeof navigator.locks.request === 'function'
-  ) {
-    return navigator.locks.request('inai-auth-refresh', fn);
+async function withRefreshLock(fn) {
+  let started = false;
+  try {
+    const locks = globalThis.navigator?.locks;
+    if (typeof locks?.request === 'function') {
+      return await locks.request('inai-auth-refresh', () => {
+        started = true;
+        return fn();
+      });
+    }
+  } catch (error) {
+    // Alcuni browser espongono Web Locks ma ne negano l'uso. Mai ripetere
+    // un'operazione che potrebbe avere già ruotato il cookie.
+    if (started || error.name !== 'SecurityError') throw error;
   }
   return fn();
 }
@@ -194,7 +208,8 @@ export function restoreSession() {
   return bootRestore;
 }
 
-export async function api(path, { method = 'GET', body, auth = true, _retried = false } = {}) {
+export async function api(path, { method = 'GET', body, auth = true, signal, _retried = false } = {}) {
+  signal?.throwIfAborted();
   if (path === '/auth/login' && logoutPromise) await logoutPromise;
   const version = sessionVersion;
   const sentToken = accessToken;
@@ -207,26 +222,31 @@ export async function api(path, { method = 'GET', body, auth = true, _retried = 
     const csrfToken = await ensureCsrfToken();
     if (csrfToken) headers[CSRF_HEADER] = csrfToken;
   }
+  signal?.throwIfAborted();
   const res = await fetch(BASE + path, {
     method,
     headers,
+    signal,
     credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
   });
 
+  signal?.throwIfAborted();
   // Un solo tentativo di rinnovo, mai su /auth/* stessa (eviterebbe loop).
   if (res.status === 401 && auth && sentToken && version === sessionVersion && !_retried && !path.startsWith('/auth/')) {
     // Una risposta lenta può arrivare dopo il rinnovo effettuato da un'altra richiesta.
     const refreshed = sentToken !== accessToken || (await requestRefresh()).ok;
-    if (refreshed && version === sessionVersion) return api(path, { method, body, auth, _retried: true });
+    if (refreshed && version === sessionVersion) return api(path, { method, body, auth, signal, _retried: true });
   }
 
   const data = await res.json().catch(() => ({}));
+  signal?.throwIfAborted();
   if (!res.ok) {
-    const first = Array.isArray(data.errors) && data.errors[0];
-    const msg = data.message || first?.msg || data.detail || data.error || `HTTP ${res.status}`;
+    const first = Array.isArray(data?.errors) && data.errors[0];
+    const msg = data?.message || first?.msg || data?.detail || data?.error || `HTTP ${res.status}`;
     throw new Error(msg);
   }
+  if (auth && version !== sessionVersion) throw new DOMException('Sessione cambiata', 'AbortError');
   if (version === sessionVersion && data && typeof data.csrfToken === 'string') csrfTokenMemory = data.csrfToken;
   return data;
 }

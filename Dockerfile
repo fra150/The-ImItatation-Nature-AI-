@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Backend The ImItatation Nature AI — Node 22 (CommonJS/Express/Sequelize).
 # Multi-stage: le dipendenze native vengono compilate nello stage "deps" e
-# l'immagine finale resta senza toolchain, gira non-root ed espone /health.
+# l'immagine finale resta senza toolchain, gira non-root ed espone /health/ready.
 
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
@@ -46,6 +46,6 @@ EXPOSE 3001
 
 # Healthcheck senza curl/wget: usa fetch nativo di Node 22.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["node", "src/app.js"]

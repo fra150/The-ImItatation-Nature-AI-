@@ -24,24 +24,32 @@ function upsert(list, item) {
   return next;
 }
 
-// L'API condivisa non supporta AbortSignal. Scaduto il termine, ignoriamo la risposta.
-export async function dashboardRequest(request, path, timeout = 20000) {
-  let timer;
+// Interrompe anche il fetch e gli eventuali tentativi dopo un 401, senza
+// aspettare un rinnovo della sessione condiviso con il resto dell'app.
+export async function dashboardRequest(request, path, timeout = 20000, parentSignal) {
+  parentSignal?.throwIfAborted();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const cancel = () => controller.abort();
+  parentSignal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('Tempo di attesa scaduto')), timeout);
   try {
     return await Promise.race([
-      request(path),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Tempo di attesa scaduto')), timeout);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       }),
+      request(path, { signal }),
     ]);
   } finally {
     clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', cancel);
   }
 }
 
 export function startDashboardSync(request, socket, notify, page = globalThis.document) {
   let state = { ...initialDashboard, live: socket.connected === true };
   let pending = null;
+  let stopped = false;
   function onVisibilityChange() {
     if (page.visibilityState === 'visible') refresh();
   }
@@ -52,14 +60,16 @@ export function startDashboardSync(request, socket, notify, page = globalThis.do
   }
 
   async function refresh() {
+    if (stopped) return;
     // Solo l'ultimo ciclo può applicare risultati. Accorpa gli eventi per id
     // finché non arriva la lista HTTP della risorsa interessata.
-    const batch = { drones: new Map(), fires: new Map() };
+    pending?.controller.abort();
+    const batch = { drones: new Map(), fires: new Map(), controller: new AbortController() };
     pending = batch;
     update({ loading: true });
     await Promise.all(Object.entries(paths).map(async ([key, path]) => {
       try {
-        const response = await dashboardRequest(request, path);
+        const response = await dashboardRequest(request, path, undefined, batch.controller.signal);
         if (pending !== batch) return;
         let list = rows(key, response);
         if (batch[key]) {
@@ -115,6 +125,9 @@ export function startDashboardSync(request, socket, notify, page = globalThis.do
   return {
     refresh,
     stop() {
+      if (stopped) return;
+      stopped = true;
+      pending?.controller.abort();
       pending = null;
       for (const [name, handler] of Object.entries(handlers)) socket.off(name, handler);
       page?.removeEventListener('visibilitychange', onVisibilityChange);

@@ -1,6 +1,6 @@
 // File: database config — dialect configurabile (SQLite default, MySQL/Postgres
 // in produzione). Espone sempre `{ sequelize, connectToDatabase }`.
-const { Sequelize } = require('sequelize');
+const { Sequelize, Transaction } = require('sequelize');
 const path = require('path');
 require('dotenv').config();
 
@@ -101,4 +101,16 @@ const connectToDatabase = async () => {
   }
 };
 
-module.exports = { sequelize, connectToDatabase };
+// Tutte le transazioni di scrittura condividono la stessa coda SQLite.
+// :memory: usa una sola connessione. Su file, IMMEDIATE evita di tentare
+// l'upgrade da lettura a scrittura dopo la lettura di uno stato superato.
+let pendingWrite = Promise.resolve();
+function writeTransaction(work) {
+  if (sequelize.getDialect() !== 'sqlite') return sequelize.transaction(work);
+  const result = pendingWrite.then(() =>
+    sequelize.transaction({ type: Transaction.TYPES.IMMEDIATE }, work));
+  pendingWrite = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+module.exports = { sequelize, connectToDatabase, writeTransaction };

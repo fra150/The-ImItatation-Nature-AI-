@@ -2,7 +2,7 @@ const express = require('express');
 const { body } = require('express-validator');
 const router = express.Router();
 const sensorController = require('../controllers/sensorController');
-const { validate } = require('../middleware/validator');
+const { validate, validateId } = require('../middleware/validator');
 
 // Crea un nuovo sensore (con validazione dell'input)
 router.post(
@@ -25,7 +25,7 @@ router.post(
 
 router.get('/', sensorController.getAllSensors);
 router.get('/:type', sensorController.getSensorsByType); // Recupera i sensori per tipo
-router.put('/:id', sensorController.updateSensor);
-router.delete('/:id', sensorController.deleteSensor);
+router.put('/:id', validateId, sensorController.updateSensor);
+router.delete('/:id', validateId, sensorController.deleteSensor);
 
 module.exports = router;

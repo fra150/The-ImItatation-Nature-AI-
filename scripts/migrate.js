@@ -21,6 +21,30 @@ const { Sequelize } = require('sequelize');
 
 const DEFAULT_MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
 const META_TABLE = 'SequelizeMeta';
+const INITIAL_SCHEMA = '20261130000000-initial-schema.js';
+// Le tabelle eliminate dal down iniziale sono fisse, indipendenti dai modelli
+// correnti. Un CREATE TABLE IF NOT EXISTS da solo ne nasconderebbe i conflitti.
+const INITIAL_TABLES = [
+  'Areas', 'Sensors', 'Drones', 'FireEvents', 'WeatherData', 'users',
+  'refresh_tokens', 'audit_logs', 'drone_data', 'missions', 'ForestData',
+];
+
+async function checkInitialSchema(sequelize) {
+  const tables = await sequelize.getQueryInterface().showAllTables();
+  const normalize = sequelize.getDialect() === 'postgres'
+    ? name => name
+    : name => name.toLowerCase();
+  const reserved = new Set(INITIAL_TABLES.map(normalize));
+  const conflicts = tables
+    .map(table => typeof table === 'string' ? table : table.tableName)
+    .filter(name => reserved.has(normalize(name)));
+  if (conflicts.length) {
+    throw new Error(
+      'Migrazione iniziale interrotta per tabelle preesistenti senza migrazione registrata (' +
+      conflicts.join(', ') + '). Verifica lo schema e lo storico delle migrazioni prima di procedere.',
+    );
+  }
+}
 
 class UsageError extends Error {
   constructor(message) {
@@ -167,8 +191,7 @@ async function runMigrations({
   const target = resolveMigration(migrations, to);
 
   // Un controllo di stato o un rollback su DB vuoto non richiede DDL.
-  if (direction === 'up') await ensureMetaTable(sequelize);
-  const hasMeta = direction === 'up' || await sequelize.getQueryInterface().tableExists(META_TABLE);
+  const hasMeta = await sequelize.getQueryInterface().tableExists(META_TABLE);
   const applied = hasMeta ? await getApplied(sequelize) : [];
   assertConsistent(applied, migrations);
   const result = {
@@ -197,6 +220,10 @@ async function runMigrations({
   if (direction === 'up') {
     const targetIndex = target ? migrations.indexOf(target) : migrations.length - 1;
     const appliedSet = new Set(applied);
+    if (migrations[0]?.name === INITIAL_SCHEMA && !appliedSet.has(INITIAL_SCHEMA)) {
+      await checkInitialSchema(sequelize);
+    }
+    if (!hasMeta) await ensureMetaTable(sequelize);
 
     for (let i = 0; i <= targetIndex; i += 1) {
       const migration = migrations[i];

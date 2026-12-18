@@ -83,7 +83,26 @@ test('Errori distinti, conservazione dati e ripristino dopo un nuovo tentativo',
 });
 
 test('Una richiesta bloccata scade', async () => {
-  await assert.rejects(dashboardRequest(() => new Promise(() => {}), '/sensors', 5), /scaduto/);
+  let signal;
+  await assert.rejects(dashboardRequest((_, options) => {
+    signal = options?.signal;
+    return new Promise(() => {});
+  }, '/sensors', 5), /scaduto/);
+  assert.equal(signal.aborted, true);
+});
+
+test('aggiornare la dashboard interrompe le richieste precedenti e lo smontaggio è definitivo', async () => {
+  const signals = [];
+  const session = setup((_, options) => {
+    signals.push(options?.signal);
+    return new Promise(() => {});
+  });
+  const pending = session.refresh();
+  session.stop();
+  await session.refresh();
+  await pending;
+  assert.equal(signals.length, 8);
+  assert.ok(signals.every(signal => signal.aborted));
 });
 
 test('Primo handshake tardivo recupera le modifiche successive alla lettura iniziale', async () => {

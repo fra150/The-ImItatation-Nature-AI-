@@ -2,7 +2,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const { spawnSync } = require('child_process');
+const childProcess = require('child_process');
+const { spawnSync } = childProcess;
+const { EventEmitter } = require('events');
 const sqlite3 = require('sqlite3');
 
 const { runBackup } = require('../scripts/backup');
@@ -270,6 +272,69 @@ describe('scripts/backup.js — SQLite', () => {
   });
 });
 
+describe('backup PostgreSQL con client simulati', () => {
+  const dumpBin = path.join(os.tmpdir(), 'PostgreSQL 16', 'pg_dump.exe');
+  const restoreBin = path.join(os.tmpdir(), 'PostgreSQL 16', 'pg_restore.exe');
+  const databaseUrl = 'postgresql://backup:secret@db.invalid/pilot';
+  const previous = 'backup-postgres-20200101-000000-000.dump';
+
+  function simulate({ restoreStatus = 0, bytes = 'PGDMPmock' } = {}) {
+    jest.replaceProperty(process, 'env', {
+      ...process.env, PG_DUMP_BIN: dumpBin, PG_RESTORE_BIN: '', DATABASE_URL: databaseUrl,
+      DB_PASS: 'secret', PGPASSWORD: 'password', PGHOST: 'unused', JWT_SECRET: 'private',
+    });
+    const version = jest.spyOn(childProcess, 'spawnSync').mockImplementation(bin => ({
+      status: 0, stdout: path.basename(bin) + ' 16', stderr: '',
+    }));
+    const run = jest.spyOn(childProcess, 'spawn').mockImplementation((bin, args) => {
+      const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
+      if (bin === dumpBin) fs.writeFileSync(args[args.indexOf('--file') + 1], bytes);
+      setImmediate(() => child.emit('close', bin === dumpBin ? 0 : restoreStatus));
+      return child;
+    });
+    const outDir = makeTempDir();
+    const old = path.join(outDir, previous);
+    fs.writeFileSync(old, 'previous');
+    fs.utimesSync(old, new Date(0), new Date(0));
+    return { version, run, opts: { dialect: 'postgres', outDir, retentionDays: 1 } };
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test('un archivio troncato con header PGDMP non viene pubblicato né attiva la retention', async () => {
+    const { run, opts } = simulate({ restoreStatus: 1, bytes: 'PGDMP' });
+    await expect(runBackup(opts)).rejects.toMatchObject({ code: 'PG_RESTORE_FAILED', exitCode: 1 });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(fs.readdirSync(opts.outDir)).toEqual([previous]);
+  });
+
+  test('pg_restore legge tutti i dati offline prima della pubblicazione, senza ereditare credenziali', async () => {
+    const { run, opts, version } = simulate();
+    const result = await runBackup(opts);
+    expect(result.removed).toEqual([previous]);
+    expect(fs.readFileSync(result.file, 'utf8')).toBe('PGDMPmock');
+    expect(run).toHaveBeenCalledTimes(2);
+    const [[, dumpArgs, dumpOptions], [bin, args, restoreOptions]] = run.mock.calls;
+    expect(dumpOptions.env.PGPASSWORD).toBe('secret');
+    expect(bin).toBe(restoreBin);
+    const temp = dumpArgs[dumpArgs.indexOf('--file') + 1];
+    expect(args).toEqual(['--format=custom', '--exit-on-error', '--no-password', '--file', os.devNull, temp]);
+    for (const options of [restoreOptions, version.mock.calls[1][2]]) {
+      expect(Object.keys(options.env).filter(key => /^(PG|DB_|DATABASE_URL|JWT_SECRET)/i.test(key))).toEqual([]);
+    }
+  });
+
+  test('PG_RESTORE_BIN è prioritario e un client mancante blocca anche pg_dump', async () => {
+    const { version, run, opts } = simulate();
+    process.env.PG_RESTORE_BIN = 'custom-restore';
+    version.mockReturnValueOnce({ status: 0, stdout: 'pg_dump' }).mockReturnValueOnce({ error: { code: 'ENOENT' } });
+    await expect(runBackup(opts)).rejects.toMatchObject({ code: 'PG_RESTORE_MISSING', exitCode: 3 });
+    expect(version.mock.calls[1][0]).toBe('custom-restore');
+    expect(run).not.toHaveBeenCalled();
+    expect(fs.readdirSync(opts.outDir)).toEqual([previous]);
+  });
+});
+
 test('retention isolata per formato e protezione del nuovo backup anche con orologio avanti', async () => {
   const outDir = makeTempDir();
   const dbPath = await createSourceDb(outDir);
@@ -322,6 +387,60 @@ test('una sorgente SQLite troncata non sostituisce gli archivi esistenti', async
   fs.utimesSync(last.file, old, old);
   fs.truncateSync(dbPath);
   await expect(runBackup(opts)).rejects.toMatchObject({ code: 'SQLITE_DB_EMPTY' });
+  expect(fs.readdirSync(outDir)).toEqual([path.basename(last.file)]);
+});
+
+test('una sorgente SQLite troncata a metà pagina non produce un backup vuoto valido', async () => {
+  const dir = makeTempDir();
+  const outDir = path.join(dir, 'out');
+  const dbPath = path.join(dir, 'truncated.sqlite');
+  const db = await openSqlite(dbPath);
+  try {
+    await sqliteRun(db, 'PRAGMA page_size = 4096');
+    await sqliteRun(db, 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      await sqliteRun(db, 'INSERT INTO items (name) VALUES (?)', [name]);
+    }
+  } finally {
+    await closeSqlite(db);
+  }
+  expect(fs.statSync(dbPath).size).toBe(8192);
+
+  const opts = { dialect: 'sqlite', dbPath, outDir, retentionDays: 1 };
+  const last = await runBackup(opts);
+  const old = new Date(Date.now() - 3 * DAY_MS);
+  fs.utimesSync(last.file, old, old);
+  fs.truncateSync(dbPath, 4097);
+
+  await expect(runBackup(opts)).rejects.toMatchObject({
+    code: 'SQLITE_DB_INVALID',
+    exitCode: 1,
+  });
+  expect(fs.readdirSync(outDir)).toEqual([path.basename(last.file)]);
+});
+
+test('una sorgente SQLite con pagina corrotta fallisce integrity_check prima del backup', async () => {
+  const dir = makeTempDir();
+  const outDir = path.join(dir, 'out');
+  const dbPath = await createSourceDb(dir);
+  const opts = { dialect: 'sqlite', dbPath, outDir, retentionDays: 1 };
+  const last = await runBackup(opts);
+  const old = new Date(Date.now() - 3 * DAY_MS);
+  fs.utimesSync(last.file, old, old);
+
+  // Le pagine 1 e 2 contengono schema e dati: azzerare l'header della pagina 2
+  // lascia intatti magic, page size e conteggio pagine, ma corrompe il btree.
+  const handle = fs.openSync(dbPath, 'r+');
+  try {
+    fs.writeSync(handle, Buffer.from([0xff]), 0, 1, 4096);
+  } finally {
+    fs.closeSync(handle);
+  }
+
+  await expect(runBackup(opts)).rejects.toMatchObject({
+    code: 'SQLITE_INTEGRITY_FAILED',
+    exitCode: 1,
+  });
   expect(fs.readdirSync(outDir)).toEqual([path.basename(last.file)]);
 });
 

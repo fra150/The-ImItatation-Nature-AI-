@@ -329,4 +329,55 @@ describe('Missioni API (/api/missions)', () => {
       });
     expect(badAltitude.status).toBe(400);
   });
+  test.each(['active', 'completed', 'aborted', 'failed'])(
+    'POST /dispatch blocca il reinvio di una missione %s',
+    async (status) => {
+      const completedAt = status === 'active' ? null : new Date();
+      const mission = await Mission.create({
+        droneId: drone.id, waypoints: validWaypoints(), status, completedAt,
+      });
+      const publish = jest.spyOn(iotGateway, 'sendMission').mockReturnValue(true);
+      try {
+        const response = await request(app).post('/api/missions/' + mission.id + '/dispatch');
+        expect(response.status).toBe(400);
+        expect(publish).not.toHaveBeenCalled();
+        await mission.reload();
+        expect(mission.status).toBe(status);
+        expect(mission.completedAt).toEqual(completedAt);
+      } finally {
+        publish.mockRestore();
+      }
+    },
+  );
+
+  test('POST rifiuta riferimenti inesistenti, array e coordinate vuote prima di salvare', async () => {
+    for (const fields of [
+      { fireEventId: fireEvent.id + 1000 },
+      { droneId: [drone.id] },
+      { name: 'A'.repeat(256) },
+      { waypoints: [{ latitude: '  ', longitude: 15 }] },
+      { waypoints: [{ latitude: 0, longitude: [] }] },
+      { waypoints: [{ latitude: '0x10', longitude: '15' }] },
+    ]) {
+      const res = await request(app)
+        .post('/api/missions')
+        .send({ droneId: drone.id, waypoints: validWaypoints(), ...fields });
+      expect(res.status).toBe(400);
+    }
+    expect(await Mission.count()).toBe(0);
+  });
+  test('due invii simultanei della stessa missione pubblicano una sola volta', async () => {
+    const mission = await Mission.create({ droneId: drone.id, waypoints: validWaypoints() });
+    const publish = jest.spyOn(iotGateway, 'sendMission').mockReturnValue(true);
+    try {
+      const url = '/api/missions/' + mission.id + '/dispatch';
+      const results = await Promise.all([request(app).post(url), request(app).post(url)]);
+      expect(results.map(result => result.status).sort()).toEqual([200, 400]);
+      expect(publish).toHaveBeenCalledTimes(1);
+      await mission.reload();
+      expect(mission.status).toBe('active');
+    } finally {
+      publish.mockRestore();
+    }
+  });
 });

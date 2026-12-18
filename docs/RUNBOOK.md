@@ -165,9 +165,10 @@ Seguire `docs/DEPLOYMENT.md` per il setup supportato e per il profilo frontend.
 
 - **Produzione/pilota:** lo schema nasce dalle migrazioni, non da
   `sequelize.sync()` e mai da `npm run seed`.
-- **Sviluppo:** un DB creato con `sync()` ha già le tabelle. Non applicare la
-  migrazione iniziale su quel file: ricreare il DB da zero oppure continuare a
-  usare `sync()` in locale.
+- **Sviluppo:** la migrazione iniziale si interrompe se trova tabelle
+  applicative preesistenti senza il corrispondente stato in `SequelizeMeta`.
+  Per un database creato con `sync()` continuare a usare `sync()` in locale
+  oppure creare un database separato per le migrazioni.
 - Prima di ogni migrazione: **backup verificato** (§5) e applicazione ferma.
   Su SQLite le modifiche di schema richiedono il lock del file; su PostgreSQL
   fermare comunque le scritture per evitare errori applicativi a metà deploy.
@@ -229,17 +230,19 @@ fermare il deploy. Dettagli: [`migrations/README.md`](../migrations/README.md).
 ## 4. Seed e reset (solo sviluppo)
 
 `npm run seed` esegue `sequelize.sync({ force: true })`: **cancella e ricrea le
-tabelle**. È bloccato in `NODE_ENV=production` salvo `ALLOW_SEED=1`; non
-aggirare il blocco in pilota.
+tabelle**. Richiede `ALLOW_SEED=1` in `NODE_ENV=production` e per ogni motore
+diverso da SQLite, anche quando il motore è dedotto da `DATABASE_URL`.
+Riservare il seed ai database demo isolati.
 
 Reset SQLite sicuro (backend fermo):
 
 ```powershell
 $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
 Copy-Item .\database.sqlite ".\database.sqlite.pre-seed-$ts"
-# Se presenti, spostare anche WAL/SHM insieme al DB:
+# Se presenti, spostare anche WAL/SHM/journal insieme al DB:
 Move-Item .\database.sqlite-wal ".\database.sqlite-wal.pre-seed-$ts" -ErrorAction SilentlyContinue
 Move-Item .\database.sqlite-shm ".\database.sqlite-shm.pre-seed-$ts" -ErrorAction SilentlyContinue
+Move-Item .\database.sqlite-journal ".\database.sqlite-journal.pre-seed-$ts" -ErrorAction SilentlyContinue
 Remove-Item .\database.sqlite -ErrorAction SilentlyContinue
 npm run seed
 ```
@@ -283,33 +286,35 @@ Selezione motore:
   caldo, ma evitare di eseguirlo durante una migrazione di schema.
 - PostgreSQL: `DATABASE_URL` (con `DB_DIALECT` non impostato o `postgres`) oppure
   `DB_DIALECT=postgres` + `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASS`.
-  `pg_dump` deve essere nel PATH o in `PG_DUMP_BIN`. La password non viene
-  stampata; viene passata al figlio via `PGPASSWORD`. Con `DB_SSL=true` viene
+  Servono `pg_dump` e `pg_restore` nel PATH oppure i percorsi completi in
+  `PG_DUMP_BIN` e `PG_RESTORE_BIN`. Se si indica solo il percorso di
+  `pg_dump`, lo script cerca `pg_restore` nella stessa cartella, anche su
+  Windows con gli eseguibili `.exe`. Solo `pg_dump` riceve `PGPASSWORD`.
+  Con `DB_SSL=true` viene
   impostato `PGSSLMODE` (`verify-full`, oppure `require` se
   `DB_SSL_REJECT_UNAUTHORIZED=false`); un `sslmode` nell'URL ha precedenza.
 - MySQL/MariaDB: **non supportato** da questo script; usare `mysqldump` con una
   procedura dedicata.
 
-Nello stack Compose il client `pg_dump` è nel container `postgres`, non nel
-backend: `scripts/backup.js` gira sull'host e richiede `postgresql-client`
-installato (o `PG_DUMP_BIN`). Alternativa manuale, meno automatizzata e senza
-verifica/retention dello script:
-
-```powershell
-New-Item -ItemType Directory .\backups -Force | Out-Null
-cmd /c "docker compose exec -T postgres pg_dump -U imitation -d imitation_nature_ai -Fc > backups\backup-postgres-manuale.dump"
-```
-
-Verificare il file con `pg_restore --list` e conservarlo secondo §5.4; per il
+Nello stack Compose entrambi i client sono nel container `postgres`.
+Per il backup manuale nel container seguire [DEPLOYMENT §7](./DEPLOYMENT.md).
+Lo script automatico richiede un host con entrambi i client e accesso al DB.
+Verificare il file copiato (§5.3) e conservarlo secondo §5.4. Per il
 pilota preferire il backup schedulato con verifica.
 
 Cosa fa prima di dichiarare il successo:
 
-1. SQLite: crea `backup-sqlite-<timestamp>.sqlite.tmp` nella `--out`, esegue
+1. SQLite: valida header e integrità del DB sorgente (magic, page size,
+   dimensione allineata, page count coerente, `PRAGMA integrity_check`), poi crea
+   `backup-sqlite-<timestamp>.sqlite.tmp` nella directory temporanea nascosta
+   `.backup-sqlite-<timestamp>.work` dentro la `--out`, esegue
    `PRAGMA integrity_check`, comprime in gzip, **riapre il contenuto decompresso**
-   e ripete `integrity_check`, poi elimina il temporaneo.
+   e ripete `integrity_check`, poi elimina la directory temporanea.
 2. PostgreSQL: esegue `pg_dump --format=custom --no-owner --no-acl`, controlla
-   che il file non sia vuoto e che inizi con l'header `PGDMP`, poi rinomina.
+   l'header `PGDMP` e usa `pg_restore` senza connessione per leggere catalogo
+   e dati, scartando l'SQL generato. Pubblica il file solo dopo la verifica.
+   La prova su un database nuovo (§7) resta necessaria per verificare che
+   l'SQL si applichi e che i dati attesi siano presenti.
 3. Dopo la verifica applica la retention solo al motore appena salvato. Elimina i file
    `backup-(sqlite|postgres)-...` più vecchi di N giorni nella `--out`. File
    estranei e backup nuovi restano intatti. Usare una cartella separata per ogni database dello stesso motore.
@@ -326,8 +331,8 @@ Output atteso (esempio reale su copia temporanea del DB di sviluppo):
 ```
 
 Exit code: `0` ok; `1` backup/verifica fallita (oppure backup riuscito ma
-retention non completata); `2` argomenti/config non validi; `3` `pg_dump` non
-trovato. In caso di errore non viene applicata la retention e i file parziali
+retention non completata); `2` argomenti/config non validi; `3` `pg_dump` o
+`pg_restore` mancante. In caso di errore non viene applicata la retention e i file parziali
 vengono rimossi. Se l'errore riguarda solo la retention, il file di backup resta
 valido e viene indicato esplicitamente nell'output.
 
@@ -355,10 +360,14 @@ Remove-Item $check -ErrorAction SilentlyContinue
 
 ### 5.3 Verifica manuale del backup PostgreSQL
 
-Non eseguire `pg_restore` sul database live. Verificare prima il catalogo:
+Selezionare il percorso del dump in `$archive`. Leggere l'archivio completo
+senza aprire connessioni e senza salvare il contenuto SQL.
 
 ```powershell
-pg_restore --list .\backups\backup-postgres-<timestamp>.dump
+$nullDevice = node -p "require('node:os').devNull"
+if ($LASTEXITCODE) { throw 'Dispositivo nullo non disponibile' }
+pg_restore --exit-on-error --file $nullDevice $archive
+if ($LASTEXITCODE) { throw 'Archivio non leggibile' }
 ```
 
 Poi provare un restore su un database **nuovo** (§7), non sopra quello di
@@ -455,18 +464,25 @@ una copia off-site.
    l'analisi.
 
    ```powershell
-   $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
-   Copy-Item .\database.sqlite ".\database.sqlite.pre-restore-$ts"
+   $ErrorActionPreference = 'Stop'
+   $ts = [guid]::NewGuid().ToString('N')
+   $db = (Resolve-Path -LiteralPath '.\database.sqlite').Path # adeguare a DB_STORAGE
+   Copy-Item -LiteralPath $db -Destination "$db.pre-restore-$ts"
    ```
 
 3. **Scegliere e verificare il backup**:
 
    ```powershell
-   $latest = Get-ChildItem .\backups\backup-sqlite-*.sqlite.gz |
+   $latest = Get-ChildItem .\backups\backup-sqlite-*.sqlite.gz -File |
      Sort-Object LastWriteTime -Descending | Select-Object -First 1
-   $restore = Join-Path $env:TEMP 'inai-restore.sqlite'
-   node -e "const z=require('zlib'),f=require('fs');f.writeFileSync(process.argv[2],z.gunzipSync(f.readFileSync(process.argv[1])))" $latest.FullName $restore
-   node -e "const s=require('sqlite3');const d=new s.Database(process.argv[1],s.OPEN_READONLY);d.get('PRAGMA integrity_check',(e,r)=>{if(e){console.error(e.message);process.exit(1)};console.log(r);d.close()})" $restore
+   if (!$latest) { throw 'Backup SQLite assente' }
+   $restore = "$db.restore-$ts"
+   $verified = $false
+   node -e "const z=require('zlib'),f=require('fs');const raw=z.gunzipSync(f.readFileSync(process.argv[1]));if (!raw.length) throw Error('Backup vuoto');f.writeFileSync(process.argv[2],raw,{flag:'wx',mode:0o600})" $latest.FullName $restore
+   if ($LASTEXITCODE) { throw 'Decompressione fallita' }
+   node -e "require('./scripts/backup').assertSqliteIntegrity(process.argv[1]).then(()=>console.log('integrity_check ok')).catch(e=>{console.error(e.message);process.exitCode=1})" $restore
+   if ($LASTEXITCODE) { throw 'Verifica SQLite fallita' }
+   $verified = $true
    ```
 
    Atteso: `integrity_check = ok`. Se no, provare il backup precedente; non
@@ -476,15 +492,18 @@ una copia off-site.
    un WAL vecchio applicato al nuovo file può annullare/alterare il restore.
 
    ```powershell
-   Move-Item .\database.sqlite ".\database.sqlite.bad-$ts"
-   Move-Item .\database.sqlite-wal ".\database.sqlite.bad-$ts-wal" -ErrorAction SilentlyContinue
-   Move-Item .\database.sqlite-shm ".\database.sqlite.bad-$ts-shm" -ErrorAction SilentlyContinue
-   Copy-Item $restore .\database.sqlite
-   Remove-Item $restore -ErrorAction SilentlyContinue
+   if (!$verified -or !(Test-Path -LiteralPath $restore -PathType Leaf)) { throw 'Verificare il backup' }
+   $verified = $false
+   foreach ($suffix in @('-wal','-shm','-journal','')) {
+     if (Test-Path -LiteralPath "$db$suffix") {
+       Move-Item -LiteralPath "$db$suffix" -Destination "$db.bad-$ts$suffix" -ErrorAction Stop
+     }
+   }
+   Move-Item -LiteralPath $restore -Destination $db -ErrorAction Stop
    ```
 
-   Se `DB_STORAGE` punta a un altro percorso, sostituire quel file, non
-   `database.sqlite` nella root.
+   In caso di errore lasciare fermo il backend e ricomporre i file originali
+   dal gruppo `.bad-` prima di riprovare.
 
 5. **Riavviare e verificare**:
 
@@ -509,13 +528,8 @@ decompresso 114.688 byte, `integrity_check=ok`, conteggi `users=3`, `Areas=3`,
 
 ## 7. Restore PostgreSQL
 
-> Non testato in questa sessione: `pg_dump`/`pg_restore` non sono nel PATH.
-> Non eseguire il restore sopra il database live senza un backup verificato e
-> una finestra di manutenzione.
->
-> La sintesi in [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md) §7 usa
-> `pg_restore --clean --if-exists`: è una scorciatoia per un DB demo/vuoto. Su
-> un DB di pilota seguire il restore su database nuovo descritto qui.
+> Eseguire il ripristino in un database nuovo, verificare i dati e conservare
+> la sorgente fino al completamento delle prove e della finestra di rollback.
 
 1. Fermare l'app e ogni scrittura. Avvisare gli operatori.
 2. Fare un backup del DB attuale (se ancora raggiungibile) con §5; se non lo è,
@@ -523,11 +537,14 @@ decompresso 114.688 byte, `integrity_check=ok`, conteggi `users=3`, `Areas=3`,
 3. Creare un database **nuovo** per il restore (non sovrascrivere il live):
 
    ```powershell
-   $env:PGPASSWORD = '<password>'   # non incollarla nella history condivisa
-   createdb -h <host> -p 5432 -U <user> imitation_nature_restore
-   pg_restore --exit-on-error --no-owner --no-acl `
-     -h <host> -p 5432 -U <user> -d imitation_nature_restore `
-     .\backups\backup-postgres-<timestamp>.dump
+   # Impostare $dbHost e $dbUser e usare il file $archive verificato al §5.3
+   $target = 'imitation_restore_' + [guid]::NewGuid().ToString('N')
+   createdb -h $dbHost -p 5432 -U $dbUser $target
+   if ($LASTEXITCODE) { throw 'Creazione del database di prova fallita' }
+   pg_restore --exit-on-error --single-transaction --no-owner --no-acl `
+     -h $dbHost -p 5432 -U $dbUser -d $target $archive
+   if ($LASTEXITCODE) { throw 'Ripristino fallito' }
+   Write-Output "Verificare il database di prova $target"
    ```
 
    `pg_restore --clean` non è la scelta predefinita: su un DB live può eliminare
@@ -544,19 +561,8 @@ decompresso 114.688 byte, `integrity_check=ok`, conteggi `users=3`, `Areas=3`,
    il restore, con un nuovo backup pre-migrazione.
 7. Ruotare le credenziali DB se il ripristino segue un incidente di sicurezza.
 
-Verifica del dump senza ripristinare:
-
-```powershell
-pg_restore --list .\backups\backup-postgres-<timestamp>.dump
-```
-
-Con lo stack Compose, `createdb`/`pg_restore` sono disponibili nel container
-`postgres` anche se non sono installati sull'host:
-
-```powershell
-docker compose exec -T postgres createdb -U imitation imitation_nature_restore
-cmd /c "docker compose exec -T postgres pg_restore --exit-on-error --no-owner --no-acl -U imitation -d imitation_nature_restore < backups\backup-postgres-<timestamp>.dump"
-```
+Con lo stack Compose seguire la procedura nel container in
+[DEPLOYMENT §7](./DEPLOYMENT.md), poi verificare i dati come indicato sopra.
 
 Usare la stessa major version di PostgreSQL per dump/restore; versioni troppo
 distanti possono fallire. I dettagli di connessione/TLS sono in

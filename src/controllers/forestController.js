@@ -49,11 +49,12 @@ const getForestData = async (req, res) => {
 
 const insertForestData = async (req, res) => {
   try {
-    const data = req.body;
+    const data = req.validatedBody;
     const newForestData = await forestService.insertForestData(data);
     res.status(201).json(newForestData);
   } catch (error) {
-    res.status(500).json({ message: 'Error inserting forest data', error });
+    logger.error('Error inserting forest data: ' + error.name);
+    res.status(500).json({ message: 'Error inserting forest data' });
   }
 };
 
@@ -87,10 +88,11 @@ const updateForestData = async (req, res) => {
   try {
     const row = await ForestData.findByPk(req.params.id);
     if (!row) return res.status(404).json({ error: 'Forest data not found' });
-    await row.update(req.body);
+    await row.update(req.validatedBody);
     res.json(row);
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    logger.error('Error updating forest data: ' + error.name);
+    res.status(500).json({ error: 'Failed to update forest data' });
   }
 };
 

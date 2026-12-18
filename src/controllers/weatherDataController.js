@@ -65,13 +65,20 @@ const getWindSpeedData = async (req, res) => {
 // Gli endpoint Earth Engine (ERA5/GOES/classify/cluster) restano differiti
 // in attesa di integrazione. Le thumbnail sono gestite separatamente.
 // ---------------------------------------------------------------------------
+function weatherWriteError(res, error) {
+  if (error.name === 'SequelizeForeignKeyConstraintError') {
+    return res.status(400).json({ error: 'Area not found' });
+  }
+  logger.error('Error writing weather data: ' + error.name);
+  return res.status(500).json({ error: 'Failed to save weather data' });
+}
+
 const createWeatherData = async (req, res) => {
   try {
-    const created = await WeatherData.create(req.body);
+    const created = await WeatherData.create(req.validatedBody);
     res.status(201).json(created);
   } catch (error) {
-    logger.error(`Error creating weather data: ${error.message}`);
-    res.status(400).json({ error: error.message });
+    weatherWriteError(res, error);
   }
 };
 
@@ -100,10 +107,10 @@ const updateWeatherData = async (req, res) => {
   try {
     const row = await WeatherData.findByPk(req.params.id);
     if (!row) return res.status(404).json({ error: 'Weather data not found' });
-    await row.update(req.body);
+    await row.update(req.validatedBody);
     res.json(row);
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    weatherWriteError(res, error);
   }
 };
 

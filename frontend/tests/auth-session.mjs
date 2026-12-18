@@ -128,6 +128,67 @@ test('il cambio di account in un’altra scheda non trasferisce una mutazione al
   assert.equal(client.readUser(), null);
 });
 
+test('interrompere una lettura durante il rinnovo non la ritrasmette né annulla il rinnovo condiviso', async t => {
+  const started = deferred();
+  const refreshed = deferred();
+  const sent = [];
+  const client = await setup(t, (url, { headers, signal }) => {
+    const path = new URL(url).pathname;
+    sent.push([path, signal]);
+    if (path === '/auth/refresh') {
+      started.resolve();
+      return refreshed.promise;
+    }
+    return headers.Authorization === 'Bearer renewed' ? Response.json({ ok: true }) : Response.json({}, { status: 401 });
+  });
+  const controller = new AbortController();
+  const path = '/api/ops/devices/preview';
+  const reading = client.api(path, { method: 'POST', signal: controller.signal });
+  const inventory = client.api('/api/ops/devices');
+  await started.promise;
+  controller.abort();
+  refreshed.resolve(Response.json({ token: 'renewed' }));
+  await assert.rejects(reading, { name: 'AbortError' });
+  assert.deepEqual(await inventory, { ok: true });
+  assert.deepEqual(sent.filter(([url]) => url === path), [[path, controller.signal]]);
+  assert.equal(sent.filter(([url]) => url === '/auth/refresh').length, 1);
+});
+
+test('una risposta valida della vecchia sessione non viene consegnata dopo un cambio account', async t => {
+  const response = deferred();
+  const client = await setup(t, () => response.promise);
+  const pending = client.api('/api/ops/devices');
+  client.setAccessToken('other');
+  response.resolve(Response.json({ drones: ['previous'] }));
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(client.getAccessToken(), 'other');
+});
+
+test('con cookie e Web Locks inaccessibili il ripristino usa il token CSRF della risposta', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const blocked = () => { throw new DOMException('Access denied', 'SecurityError'); };
+  const calls = [];
+  const client = await setup(t, async (url, { headers }) => {
+    calls.push([new URL(url).pathname, headers?.['X-Pilot-CSRF']]);
+    if (url.endsWith('/csrf')) return Response.json({ csrfToken: 'bootstrap' });
+    if (url.endsWith('/refresh')) return Response.json({ token: 'renewed', csrfToken: 'rotated' });
+    return Response.json({});
+  });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { get locks() { return blocked(); } } });
+  Object.defineProperty(globalThis.document, 'cookie', { get: blocked });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous);
+    else delete globalThis.navigator;
+  });
+  assert.equal((await client.restoreSession()).token, 'renewed');
+  await client.logoutSession();
+  assert.deepEqual(calls, [
+    ['/auth/csrf', undefined],
+    ['/auth/refresh', 'bootstrap'],
+    ['/auth/logout', 'rotated'],
+  ]);
+});
+
 test('la sessione e il logout locale funzionano con lo storage disabilitato', async t => {
   const user = { id: 1, username: 'first', role: 'operator' };
   const client = await setup(t, url => url.endsWith('/auth/refresh')

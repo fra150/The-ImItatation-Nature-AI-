@@ -64,11 +64,18 @@ function jsonReceiver(emit, fail) {
         flush();
       }
     }
+    // Un overflow BLE senza LF riguarda solo questa notifica: la successiva
+    // deve poter ripartire da zero invece di restare in scarto per sempre.
+    if (notification && discard) {
+      discard = false;
+      length = 0;
+    }
   };
 }
 
 async function serialConnection(session) {
   const port = await navigator.serial.requestPort();
+  session.checkActive();
   await port.open({ baudRate: 115200 });
   let reader;
   const disconnected = () => session.close();
@@ -81,6 +88,7 @@ async function serialConnection(session) {
       await port.close();
     }
   };
+  session.checkActive();
   port.addEventListener('disconnect', disconnected);
   reader = port.readable.getReader();
   const receive = jsonReceiver(session.emit, session.fail);
@@ -104,6 +112,7 @@ async function serialConnection(session) {
 async function bluetoothConnection(profile, session) {
   const [serviceId, characteristicId] = bleProfiles.get(profile);
   const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [serviceId] }] });
+  session.checkActive();
   const receive = jsonReceiver(session.emit, session.fail);
   let characteristic, timer;
   function decode(view) {
@@ -127,12 +136,15 @@ async function bluetoothConnection(profile, session) {
   };
   device.addEventListener('gattserverdisconnected', disconnected);
   const server = await device.gatt.connect();
+  session.checkActive();
   const service = await server.getPrimaryService(serviceId);
+  session.checkActive();
   characteristic = await service.getCharacteristic(characteristicId);
+  session.checkActive();
   const { read, notify, indicate } = characteristic.properties;
   const readable = read && profile !== 'uart';
   if (readable) decode(await characteristic.readValue());
-  if (session.closed) throw new Error('Dispositivo disconnesso.');
+  session.checkActive();
   if (notify || indicate) {
     characteristic.addEventListener('characteristicvaluechanged', changed);
     await characteristic.startNotifications();
@@ -156,13 +168,20 @@ async function bluetoothConnection(profile, session) {
   return device.name || 'Bluetooth LE';
 }
 
-export async function connectDevice({ profile, onReading, onDisconnect, onError }) {
+export async function connectDevice({ profile, onReading, onDisconnect, onError, signal }) {
+  signal?.throwIfAborted();
   if (!supportFor(profile)) throw new Error('Connessione non disponibile in questo browser o contesto.');
   let closing;
   const session = {
     closed: false,
+    // Il selettore nativo e GATT non accettano AbortSignal. Controlla dopo
+    // ogni attesa prima di avviare un'altra operazione sul dispositivo.
+    checkActive() {
+      signal?.throwIfAborted();
+      if (session.closed) throw new Error('Dispositivo disconnesso.');
+    },
     emit(data) {
-      if (session.closed) return;
+      if (session.closed || signal?.aborted) return;
       try {
         Promise.resolve(onReading(data)).catch(session.fail);
       } catch (error) {
@@ -175,6 +194,7 @@ export async function connectDevice({ profile, onReading, onDisconnect, onError 
     close() {
       if (!closing) {
         session.closed = true;
+        signal?.removeEventListener('abort', session.close);
         closing = Promise.resolve().then(() => session.release?.())
           .catch(error => onError?.(error)).finally(() => onDisconnect?.());
       }
@@ -185,7 +205,8 @@ export async function connectDevice({ profile, onReading, onDisconnect, onError 
     const name = profile === 'serial'
       ? await serialConnection(session)
       : await bluetoothConnection(profile, session);
-    if (session.closed) throw new Error('Dispositivo disconnesso.');
+    session.checkActive();
+    signal?.addEventListener('abort', session.close, { once: true });
     return { name, disconnect: session.close };
   } catch (error) {
     if (session.release) await session.close();

@@ -12,12 +12,25 @@
 // l'assegnazione un no-op silenzioso (zero risultati, sempre). Qui usiamo gli
 // enum corretti e coordinate reali per il calcolo della distanza.
 const geolib = require('geolib');
-const { FireEvent, Drone } = require('../models');
+const { writeTransaction: fleetTransaction } = require('../config/database');
+const { Area, Sensor, FireEvent, Drone } = require('../models');
 const logger = require('../utils/logger');
 const realtime = require('./realtimeService');
 
 // Stati di un incendio ancora "aperto" (da gestire). 'extinguished' è escluso.
 const ACTIVE_FIRE_STATUSES = ['detected', 'in_progress'];
+const INCIDENT_STATUSES = [...ACTIVE_FIRE_STATUSES, 'extinguished'];
+const INCIDENT_SEVERITIES = ['low', 'medium', 'high'];
+
+function invalidFire(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+function parseId(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value.trim()))) return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 2147483647 ? parsed : null;
+}
 
 /**
  * Normalizza un input geografico in `{ latitude, longitude }` numerico.
@@ -61,30 +74,47 @@ async function createFireEvent({
   severity = 'medium',
   detectedBySensorId = null,
   description = null,
-  startTime,
-} = {}) {
-  if (areaId == null) {
-    throw new Error('areaId is required to create a fire event');
-  }
+  startTime = new Date(),
+} = {}, initialStatus = 'detected') {
+  const validAreaId = parseId(areaId);
+  if (!validAreaId) throw invalidFire('A valid areaId is required');
+  if (!INCIDENT_SEVERITIES.includes(severity)) throw invalidFire('Invalid severity');
+  if (!INCIDENT_STATUSES.includes(initialStatus)) throw invalidFire('Invalid status');
+  if (description !== null && typeof description !== 'string') throw invalidFire('Invalid description');
+  if (!(startTime instanceof Date || typeof startTime === 'string' || typeof startTime === 'number') ||
+      !Number.isFinite(new Date(startTime).getTime())) throw invalidFire('Invalid startTime');
+
   const hasCoords = latitude != null || longitude != null;
-  if (hasCoords && !parseCoords({ latitude, longitude })) {
-    throw new Error('Invalid latitude/longitude pair');
+  const explicitCoords = hasCoords ? parseCoords({ latitude, longitude }) : null;
+  if (hasCoords && !explicitCoords) {
+    throw invalidFire('Invalid latitude/longitude pair');
   }
-  const locationLabel = location || (hasCoords ? `${latitude},${longitude}` : null);
-  if (!locationLabel) {
-    throw new Error('location (or latitude/longitude) is required to create a fire event');
+  if (location != null && typeof location !== 'string') throw invalidFire('Invalid location');
+  const locationLabel = location?.trim() || (hasCoords ? latitude + ',' + longitude : null);
+  if (!locationLabel || locationLabel.length > 255) {
+    throw invalidFire('A valid location or latitude/longitude pair is required');
   }
-  return FireEvent.create({
-    areaId,
+  // Anche una location in forma "lat,lng" popola le colonne numeriche usate
+  // da mappa, spread e dispatch.
+  const coords = explicitCoords || parseCoords(locationLabel);
+  const sensorId = parseId(detectedBySensorId);
+  if (detectedBySensorId != null && (!sensorId || !(await Sensor.findOne({
+    where: { id: sensorId, AreaId: validAreaId }, attributes: ['id'],
+  })))) throw invalidFire('Invalid sensor for this area');
+  if (!(await Area.findByPk(validAreaId, { attributes: ['id'] }))) throw invalidFire('Area not found');
+
+  return fleetTransaction(transaction => FireEvent.create({
+    areaId: validAreaId,
     location: locationLabel,
-    latitude: hasCoords ? latitude : null,
-    longitude: hasCoords ? longitude : null,
+    latitude: coords ? coords.latitude : null,
+    longitude: coords ? coords.longitude : null,
     severity,
-    status: 'detected',
-    startTime: startTime || new Date(),
-    detectedBySensorId,
+    status: initialStatus,
+    startTime: new Date(startTime),
+    endTime: initialStatus === 'extinguished' ? new Date() : null,
+    detectedBySensorId: sensorId,
     description,
-  });
+  }, { transaction }));
 }
 
 /**
@@ -97,7 +127,7 @@ async function findNearestAvailableDrone(coords) {
   const point = parseCoords(coords);
   if (!point) return null;
 
-  const drones = await Drone.findAll({ where: { status: 'available' } });
+  const drones = await Drone.findAll({ where: { status: 'available', fireEventId: null } });
   let nearest = null;
   let shortest = Number.MAX_VALUE;
   for (const drone of drones) {
@@ -118,54 +148,116 @@ async function findNearestAvailableDrone(coords) {
  * appena rilevato, passa a 'in_progress'. (La vecchia util impostava
  * status='mission' — valore NON presente nell'enum Drone — e colonne
  * inesistenti: sarebbe sempre fallita.)
- * @returns {Promise<Drone>} il drone aggiornato
+ * @returns {Promise<Drone|null>} il drone aggiornato oppure null se non disponibile
  */
 async function assignDroneToFireEvent(drone, fireEvent) {
-  drone.status = 'in_use';
-  drone.action = 'extinguish';
-  drone.fireEventId = fireEvent.id; // colonna creata dall'associazione in models/index.js
-  await drone.save();
+  const result = await fleetTransaction(async (transaction) => {
+    const options = { transaction, lock: transaction.LOCK.UPDATE };
+    const currentFire = await FireEvent.findByPk(fireEvent.id, options);
+    if (!currentFire || !ACTIVE_FIRE_STATUSES.includes(currentFire.status)) return null;
 
-  if (fireEvent.status === 'detected') {
-    fireEvent.status = 'in_progress';
-    await fireEvent.save();
-  }
+    // Un incendio ha al massimo un drone assegnato: il controllo dentro la
+    // transazione evita doppie assegnazioni concorrenti (dispatch e batch).
+    const alreadyAssigned = await Drone.findOne({
+      where: { fireEventId: currentFire.id },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+      attributes: ['id'],
+    });
+    if (alreadyAssigned) return null;
+
+    const currentDrone = await Drone.findByPk(drone.id, options);
+    if (!currentDrone || currentDrone.status !== 'available' || currentDrone.fireEventId != null) {
+      return null;
+    }
+    await currentDrone.update({
+      status: 'in_use', action: 'extinguish', fireEventId: currentFire.id,
+    }, { transaction });
+    if (currentFire.status === 'detected') {
+      await currentFire.update({ status: 'in_progress' }, { transaction });
+    }
+    return { currentFire, currentDrone };
+  });
+  if (!result) return null;
+  drone.set(result.currentDrone.get(), { raw: true });
+  fireEvent.set(result.currentFire.get(), { raw: true });
 
   logger.info(`Drone ${drone.id} assigned to fire event ${fireEvent.id}`);
   realtime.emitDroneUpdate(drone); // broadcast telemetria drone aggiornata
   return drone;
 }
 
-/**
- * Chiude il ciclo di vita dell'incendio: quando il drone assegnato sgancia
- * l'agente estinguente, consideriamo l'incendio spento e liberiamo il drone
- * per la prossima missione. Semplificazione consapevole (granularità da demo,
- * coerente col resto del progetto): non modelliamo "quanta acqua serve per
- * quanto fuoco" — UNO sgancio riuscito su un drone legato a un incendio =
- * intervento completato. Prima di questa funzione un incendio restava
- * 'in_progress' per sempre e il drone restava 'in_use' per sempre, anche a
- * missione conclusa.
- * @returns {Promise<FireEvent|null>} l'incendio risolto, o null se il drone
- *   non era legato a nessun incendio aperto.
- */
-async function resolveFireOnAgentRelease(drone) {
-  if (!drone.fireEventId) return null;
-  const fireEvent = await FireEvent.findByPk(drone.fireEventId);
-  if (!fireEvent || fireEvent.status === 'extinguished') return null;
-
-  fireEvent.status = 'extinguished';
-  fireEvent.endTime = new Date();
-  await fireEvent.save();
-
-  drone.status = 'available';
-  drone.action = 'patrol';
+async function releaseFireDrone(drone, transaction) {
   drone.fireEventId = null;
-  await drone.save();
+  if (drone.status === 'in_use') drone.status = 'available';
+  if (drone.action === 'extinguish') drone.action = 'patrol';
+  await drone.save({ transaction });
+}
 
-  logger.info(`Fire event ${fireEvent.id} extinguished by drone ${drone.id}; drone freed for next mission`);
-  realtime.emitFireResolved(fireEvent);
-  realtime.emitDroneUpdate(drone);
-  return fireEvent;
+// Interno alla transazione: chiude/cancella l'incendio e libera i droni.
+// `resolved` è true solo quando l'incendio passa davvero a extinguished.
+async function applyFireUpdate(transaction, id, changes, { remove = false, releasedBy = null } = {}) {
+  const options = { transaction, lock: transaction.LOCK.UPDATE };
+  const fire = await FireEvent.findByPk(id, options);
+  if (!fire) return null;
+  const closing = changes.status === 'extinguished';
+  const previouslyExtinguished = fire.status === 'extinguished';
+  const drones = closing || remove
+    ? await Drone.findAll({ ...options, where: { fireEventId: fire.id }, order: [['id', 'ASC']] })
+    : [];
+  if (releasedBy != null && !drones.some((drone) => drone.id === releasedBy)) {
+    return null;
+  }
+  if (releasedBy != null && previouslyExtinguished) {
+    // Incendio già estinto ma assegnazione rimasta orfana: libera il drone
+    // senza contarlo come una nuova risoluzione.
+    for (const drone of drones) await releaseFireDrone(drone, transaction);
+    return { fire, drones, resolved: false };
+  }
+  if (changes.status !== undefined) {
+    fire.endTime = closing ? fire.endTime || new Date() : null;
+  }
+  for (const drone of drones) await releaseFireDrone(drone, transaction);
+  if (remove) await fire.destroy({ transaction });
+  else {
+    fire.set(changes);
+    await fire.save({ transaction });
+  }
+  return { fire, drones, resolved: closing && !previouslyExtinguished };
+}
+
+// La chiusura o cancellazione deve lasciare coerenti tutte le assegnazioni.
+// Pubblica gli aggiornamenti della flotta soltanto dopo il commit.
+async function updateFireRecord(id, changes, options = {}) {
+  const result = await fleetTransaction(transaction => applyFireUpdate(transaction, id, changes, options));
+  if (!result) return null;
+  for (const drone of result.drones) realtime.emitDroneUpdate(drone);
+  return result.fire;
+}
+
+async function resolveFireOnAgentReleaseInTransaction(transaction, drone) {
+  if (!drone || !drone.fireEventId) return null;
+  return applyFireUpdate(
+    transaction,
+    drone.fireEventId,
+    { status: 'extinguished' },
+    { releasedBy: drone.id },
+  );
+}
+
+async function resolveFireOnAgentRelease(drone) {
+  if (!drone || !drone.fireEventId) return null;
+  const result = await fleetTransaction(async (transaction) => {
+    const current = await Drone.findByPk(drone.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!current) return null;
+    return resolveFireOnAgentReleaseInTransaction(transaction, current);
+  });
+  if (!result) return null;
+  for (const freed of result.drones) realtime.emitDroneUpdate(freed);
+  await drone.reload().catch(() => {});
+  if (!result.resolved) return null;
+  realtime.emitFireResolved(result.fire);
+  return result.fire;
 }
 
 /**
@@ -191,7 +283,9 @@ async function detectAndDispatch(payload = {}) {
     return { fireEvent, assignedDrone: null, dispatched: false };
   }
 
-  await assignDroneToFireEvent(drone, fireEvent);
+  if (!(await assignDroneToFireEvent(drone, fireEvent))) {
+    return { fireEvent, assignedDrone: null, dispatched: false };
+  }
   realtime.emitFireDispatch({ fireEvent, assignedDrone: drone }); // dispatch completato
   return { fireEvent, assignedDrone: drone, dispatched: true };
 }
@@ -221,7 +315,7 @@ async function assignDronesToActiveFires() {
     const drone = await findNearestAvailableDrone(coords);
     if (!drone) continue;
 
-    await assignDroneToFireEvent(drone, fire);
+    if (!(await assignDroneToFireEvent(drone, fire))) continue;
     assignments.push({ fireEventId: fire.id, droneId: drone.id });
   }
 
@@ -230,11 +324,17 @@ async function assignDronesToActiveFires() {
 
 module.exports = {
   ACTIVE_FIRE_STATUSES,
+  INCIDENT_STATUSES,
+  INCIDENT_SEVERITIES,
+  parseId,
+  fleetTransaction,
   parseCoords,
   createFireEvent,
   findNearestAvailableDrone,
   assignDroneToFireEvent,
   resolveFireOnAgentRelease,
+  resolveFireOnAgentReleaseInTransaction,
+  updateFireRecord,
   detectAndDispatch,
   assignDronesToActiveFires,
 };

@@ -2,7 +2,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { Op } = require('sequelize');
-const { sequelize } = require('../config/database');
+const { withLockedAccount } = require('../services/accountService');
 const User = require('../models/user');
 const RefreshToken = require('../models/refreshToken');
 const environment = require('../config/environment');
@@ -83,14 +83,20 @@ const register = async (req, res) => {
 const login = async (req, res) => {
   try {
     const { username, password } = req.body;
-    const user = await User.findOne({ where: { username } });
+    const candidate = await User.findOne({ where: { username } });
 
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    if (!candidate || !(await bcrypt.compare(password, candidate.password))) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
-    const token = signAccessToken(user);
-    const refreshToken = await issueRefreshToken(user.id);
+    // bcrypt rimane fuori dal lock. Una modifica durante il confronto
+    // impedisce di aprire una sessione con le credenziali precedenti.
+    const session = await withLockedAccount(candidate.id, async (user, transaction) => {
+      if (user.password !== candidate.password || user.username !== candidate.username) return null;
+      return { user, token: signAccessToken(user), refreshToken: await issueRefreshToken(user.id, transaction) };
+    });
+    if (!session) return res.status(401).json({ message: 'Invalid credentials' });
+    const { user, token, refreshToken } = session;
     // Il refresh token viaggia in cookie HttpOnly (non leggibile da JS). Il
     // body lo espone solo per retrocompatibilità finché AUTH_REFRESH_IN_BODY
     // non è `false`.
@@ -140,44 +146,28 @@ const refresh = async (req, res) => {
       return res.status(400).json({ message: 'refreshToken is required' });
     }
 
-    const record = await RefreshToken.findOne({ where: { tokenHash: hashToken(refreshToken) } });
-    if (!record || record.expiresAt < new Date()) {
-      authCookie.clearRefreshCookie(res);
-      return res.status(401).json({ message: 'Invalid or expired refresh token' });
-    }
-
-    if (record.revokedAt) {
-      await revokeAllUserTokens(record.userId);
-      logger.warn(`Refresh token reuse detected for user ${record.userId}: all active sessions revoked`);
-      authCookie.clearRefreshCookie(res);
-      return res.status(401).json({ message: 'Invalid or expired refresh token' });
-    }
-
-    const user = await User.findByPk(record.userId);
-    if (!user) {
-      authCookie.clearRefreshCookie(res);
-      return res.status(401).json({ message: 'Invalid or expired refresh token' });
-    }
-
-    // Rotazione atomica: solo UN refresh può consumare il token. Se un'altra
-    // richiesta lo ha già consumato, affected === 0 → reuse-detection.
-    const newRefreshToken = await sequelize.transaction(async (transaction) => {
-      const [affected] = await RefreshToken.update(
-        { revokedAt: new Date() },
-        { where: { id: record.id, revokedAt: { [Op.is]: null } }, transaction },
-      );
-      if (affected === 0) return null;
-      return issueRefreshToken(user.id, transaction);
+    const tokenHash = hashToken(refreshToken);
+    const owner = await RefreshToken.findOne({ where: { tokenHash }, attributes: ['userId'] });
+    const session = owner && await withLockedAccount(owner.userId, async (user, transaction) => {
+      // Stesso ordine di lock usato dal cambio password. Rileggere la riga
+      // distingue una revoca per riuso da una sessione rimossa da un admin.
+      const record = await RefreshToken.findOne({
+        where: { tokenHash, userId: user.id }, transaction, lock: transaction.LOCK.UPDATE,
+      });
+      if (!record || record.expiresAt <= new Date()) return null;
+      if (record.revokedAt) {
+        await revokeAllUserTokens(user.id, transaction);
+        logger.warn('Refresh token reuse detected for user ' + user.id + ': all active sessions revoked');
+        return null;
+      }
+      await record.update({ revokedAt: new Date() }, { transaction });
+      return { user, newToken: signAccessToken(user), newRefreshToken: await issueRefreshToken(user.id, transaction) };
     });
-
-    if (!newRefreshToken) {
-      await revokeAllUserTokens(user.id);
-      logger.warn(`Refresh token race/reuse for user ${user.id}: all active sessions revoked`);
+    if (!session) {
       authCookie.clearRefreshCookie(res);
       return res.status(401).json({ message: 'Invalid or expired refresh token' });
     }
-
-    const newToken = signAccessToken(user);
+    const { user, newToken, newRefreshToken } = session;
     authCookie.setRefreshCookie(res, newRefreshToken, REFRESH_TOKEN_TTL_MS);
     const csrfToken = csrf.issueCsrfToken(res, REFRESH_TOKEN_TTL_MS);
     res.set('Cache-Control', 'no-store');
@@ -209,7 +199,7 @@ const logout = async (req, res) => {
     authCookie.clearRefreshCookie(res);
     csrf.clearCsrfToken(res);
     let userId = null;
-    if (refreshToken) {
+    if (typeof refreshToken === 'string' && refreshToken) {
       const record = await RefreshToken.findOne({ where: { tokenHash: hashToken(refreshToken) } });
       userId = record ? record.userId : null;
       await RefreshToken.update(

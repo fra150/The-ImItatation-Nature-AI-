@@ -1,3 +1,4 @@
+const { writeTransaction } = require('../config/database');
 const Area = require('../models/area');
 const Sensor = require('../models/sensor');
 const Drone = require('../models/drone');
@@ -141,7 +142,7 @@ const createArea = async (req, res) => {
   }
   try {
     const { name, location, description, riskLevel, sensorIds } = req.body;
-    const newArea = await Area.sequelize.transaction(async transaction => {
+    const newArea = await writeTransaction(async transaction => {
       const area = await Area.create({
         name, location, description: description ?? null, riskLevel: riskLevel || 'low',
       }, { transaction });
@@ -200,7 +201,7 @@ const updateArea = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, location, description, riskLevel, sensorIds } = req.body;
-    const area = await Area.sequelize.transaction(async transaction => {
+    const area = await writeTransaction(async transaction => {
       const current = await Area.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!current) return null;
       await current.update({ name, location, description, riskLevel }, { transaction });

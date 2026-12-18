@@ -89,6 +89,7 @@ app.get('/health/ready', async (_req, res) => {
   const snapshot = await healthSnapshot({
     sequelize,
     mqttClient: app.locals.mqttClient || null,
+    mqttStatus: app.locals.iotGateway?.getConnectionStatus(),
     startedAt: app.locals.startedAt,
   });
   res.status(snapshot.status === 'ok' ? 200 : 503).json(snapshot);

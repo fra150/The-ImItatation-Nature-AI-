@@ -49,6 +49,9 @@ const updateIncident = async (req, res, next) => {
       status: body.status,
       severity: body.severity,
       description: body.description,
+      location: body.location,
+      latitude: body.latitude,
+      longitude: body.longitude,
     });
     if (!incident) return res.status(404).json({ error: 'Incident not found' });
 

@@ -179,14 +179,19 @@ Seed demo (DISTRUTTIVO: `sequelize.sync({ force: true })` ricrea le tabelle):
 docker compose exec -e ALLOW_SEED=1 backend npm run seed
 ```
 
-Usarlo solo su database demo. In produzione i dati si gestiscono con
-migrazioni e import controllati, mai con `seed`.
+Usarlo solo su database demo isolati. Serve `ALLOW_SEED=1` per ogni motore
+diverso da SQLite, anche quando il motore è dedotto da `DATABASE_URL`, e in
+`NODE_ENV=production`. In produzione usare migrazioni e import controllati.
+La migrazione iniziale si interrompe se trova tabelle applicative già presenti
+senza il corrispondente stato in `SequelizeMeta`.
 
 ### 4.3 Reset
 
 ```powershell
-# Dev SQLite: fermare il server, poi
-Remove-Item database.sqlite -Force
+# Dev SQLite: fermare il server, poi rimuovere DB ed eventuali sidecar
+foreach ($file in 'database.sqlite','database.sqlite-wal','database.sqlite-shm','database.sqlite-journal') {
+  Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+}
 node scripts/migrate.js up
 npm run seed   # opzionale
 
@@ -204,6 +209,7 @@ docker compose up -d --build
 | Variabile | Default | Note |
 |---|---|---|
 | `NODE_ENV` | `development` | `production` disabilita seed non autorizzato; `test` forza SQLite `:memory:` (se `DB_DIALECT` assente). |
+| `PG_DUMP_BIN`, `PG_RESTORE_BIN` | Client PostgreSQL nel PATH | Per `npm run backup`. Con un percorso esplicito di `pg_dump`, lo script cerca `pg_restore` nella stessa directory salvo override. |
 | `PORT` | `3001` | Porta HTTP backend. |
 | `DB_DIALECT` | `sqlite` | `sqlite`, `mysql`, `mariadb`, `postgres` (alias `postgresql`). |
 | `DB_STORAGE` | `./database.sqlite` | Solo SQLite. Nei test default `:memory:`. |
@@ -245,20 +251,46 @@ Pool: `acquire=30000 ms`, `idle=10000 ms` (fissi in `src/config/database.js`).
 
 ## 7. Backup e restore (sintesi)
 
-Rimando a `docs/RUNBOOK.md` per procedure complete e periodicità. Minimo:
+Per i backup automatici usare `npm run backup` da un host con accesso al
+database e con entrambi i client PostgreSQL. Lo script legge l'archivio con
+`pg_restore` senza collegarsi a un database prima di pubblicarlo e applicare
+la retention. Per SQLite lo stesso comando crea e verifica un file gzip.
+Vedere [RUNBOOK §§5–7](./RUNBOOK.md) per configurazione e procedure complete.
+
+Con PostgreSQL nello stack Compose si può eseguire un backup manuale nel
+container. Questi esempi usano l'utente e il database predefiniti dello stack.
 
 ```powershell
-# Backup PostgreSQL (file dentro il container, poi copia sul host: evita
-# redirezioni binarie della shell)
-docker compose exec postgres pg_dump -U imitation -d imitation_nature_ai -Fc -f /tmp/backup.dump
-docker compose cp postgres:/tmp/backup.dump ./backup.dump
+$id = [guid]::NewGuid().ToString('N')
+$file = "/tmp/backup-$id.dump"
+New-Item -ItemType Directory .\backups -Force -ErrorAction Stop | Out-Null
+$archive = ".\backups\manual-$id.dump"
+docker compose exec -T postgres pg_dump -U imitation -d imitation_nature_ai -Fc -f $file
+if ($LASTEXITCODE) { throw 'Backup fallito' }
+docker compose exec -T postgres pg_restore --exit-on-error --file=/dev/null $file
+if ($LASTEXITCODE) { throw 'Archivio non leggibile' }
+docker compose cp "postgres:$file" $archive
+if ($LASTEXITCODE) { throw 'Copia del backup fallita' }
+docker compose exec -T postgres rm -- $file
+if ($LASTEXITCODE) { throw 'Rimuovere il temporaneo nel container' }
+```
 
-# Restore su database vuoto (attenzione: sovrascrive i dati)
-docker compose cp ./backup.dump postgres:/tmp/backup.dump
-docker compose exec postgres pg_restore -U imitation -d imitation_nature_ai --clean --if-exists /tmp/backup.dump
+Per provare il ripristino selezionare il file verificato in `$archive` e
+creare un database separato. Interrompere la procedura a ogni errore.
 
-# Backup SQLite (fermare prima il backend)
-Copy-Item database.sqlite "database.sqlite.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+```powershell
+$id = [guid]::NewGuid().ToString('N')
+$target = "imitation_restore_$id"
+$file = "/tmp/restore-$id.dump"
+docker compose cp $archive "postgres:$file"
+if ($LASTEXITCODE) { throw 'Copia del dump fallita' }
+docker compose exec -T postgres createdb -U imitation $target
+if ($LASTEXITCODE) { throw 'Creazione del database di prova fallita' }
+docker compose exec -T postgres pg_restore --exit-on-error --single-transaction --no-owner --no-acl -U imitation -d $target $file
+if ($LASTEXITCODE) { throw 'Ripristino fallito' }
+docker compose exec -T postgres rm -- $file
+if ($LASTEXITCODE) { throw 'Rimuovere il temporaneo nel container' }
+Write-Output "Verificare il database di prova $target come descritto nel RUNBOOK §7"
 ```
 
 Conservare i backup fuori dall'host e verificare periodicamente il restore.
@@ -364,7 +396,7 @@ raggiungono Mosquitto sulla porta pubblicata (1883 in dev).
 - [ ] HTTP restituisce 308 verso HTTPS e l'URL HTTPS risponde senza loop.
 - [ ] Dal browser della UI, login, refresh e logout funzionano con cookie
       Secure e header CSRF. Dopo il logout il refresh viene rifiutato.
-- [ ] `/health` raggiungibile e healthcheck del container verde.
+- [ ] `/health` raggiungibile, `/health/ready` risponde `200` e healthcheck del container verde.
 - [ ] Log su stdout/stderr e rotazione configurata sull'host.
 - [ ] Container non-root (`docker compose exec backend id` → uid 1001).
 - [ ] Firewall: esposte solo le porte del proxy (80/443 e, se usata, 8443)

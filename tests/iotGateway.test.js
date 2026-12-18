@@ -3,6 +3,7 @@ const { sequelize } = require('../src/config/database');
 const { Area, Sensor, Drone, DroneData, FireEvent } = require('../src/models');
 const iotGateway = require('../src/services/iotGateway');
 const realtime = require('../src/services/realtimeService');
+const { healthSnapshot } = require('../src/services/healthService');
 
 // Strato IoT/droni su MQTT testato SENZA broker reale: handler diretti su DB
 // in-memory + un client MQTT finto (EventEmitter) per i publish/subscribe.
@@ -85,6 +86,46 @@ describe('iotGateway — comandi verso il drone', () => {
     expect(iotGateway.getConnectionStatus().subscribed).toBe(false);
   });
 
+  test('un SUBACK malformato non interrompe la riconnessione', () => {
+    const client = makeClient();
+    const subscribe = client.subscribe;
+    let reply;
+    client.subscribe = (_topics, cb) => { reply = cb; };
+    iotGateway.init(client);
+    expect(() => reply(null, [null])).not.toThrow();
+    expect(iotGateway.getConnectionStatus().subscribed).toBe(false);
+    client.subscribe = subscribe;
+    client.emit('connect');
+    expect(iotGateway.getConnectionStatus().subscribed).toBe(true);
+  });
+
+  test('la readiness attende tutte le sottoscrizioni anche dopo una riconnessione', async () => {
+    const client = makeClient();
+    const probe = () => healthSnapshot({
+      sequelize: { query: async () => [] },
+      mqttClient: client,
+      mqttStatus: iotGateway.getConnectionStatus(),
+    });
+    const subscribe = client.subscribe;
+    client.subscribe = jest.fn();
+    iotGateway.init(client);
+    expect((await probe()).status).toBe('degraded');
+    client.subscribe = subscribe;
+    client.emit('connect');
+    expect((await probe()).status).toBe('ok');
+    client.emit('offline');
+    expect((await probe()).status).toBe('degraded');
+  });
+
+  test('un broker configurato ma non inizializzato non risulta disabilitato', async () => {
+    const snapshot = await healthSnapshot({
+      sequelize: { query: async () => [] }, mqttClient: null,
+      mqttStatus: { configured: true, connected: false, subscribed: false },
+    });
+    expect(snapshot.status).toBe('degraded');
+    expect(snapshot.mqtt.status).toBe('disconnected');
+  });
+
   test('sendCommand senza broker degrada a no-op (false)', () => {
     iotGateway._reset();
     expect(iotGateway.sendCommand('SKYDIO-01', { type: 'land' })).toBe(false);
@@ -160,6 +201,22 @@ describe('iotGateway — telemetria & rilevamento (DB in-memory)', () => {
     expect((await drone.reload()).online).toBe(true);
   });
 
+  test('ignora le conferme malformate o sconosciute e inoltra solo i campi previsti', async () => {
+    await Drone.create({ model: 'Demo', identifier: 'DEMO' });
+    const ack = { command: 'test', result: 'ok', ts: 100 };
+    const emit = jest.spyOn(realtime, 'emit');
+    try {
+      await iotGateway.onMessage('drones/UNKNOWN/ack', JSON.stringify(ack));
+      await iotGateway.onMessage('drones/DEMO/ack', '{}');
+      await iotGateway.onMessage('drones/DEMO/ack', JSON.stringify({ ...ack, result: [] }));
+      await iotGateway.onMessage('drones/DEMO/ack', JSON.stringify({ ...ack, droneId: 99, extra: true }));
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledWith('drone:ack', { ...ack, droneId: 'DEMO' });
+    } finally {
+      emit.mockRestore();
+    }
+  });
+
   test('il monitoraggio sensori filtra identità e non avvia il workflow', async () => {
     const sensor = await Sensor.create({ name: 'S', type: 'thermal', location: area.location, AreaId: area.id });
     const spy = jest.spyOn(realtime, 'emit');
@@ -188,6 +245,61 @@ describe('iotGateway — telemetria & rilevamento (DB in-memory)', () => {
     expect(await iotGateway.checkOfflineDrones()).toEqual([]);
     spy.mockRestore();
     expect((await drone.reload()).online).toBe(true);
+  });
+
+  test('un burst MQTT sullo stesso sensore apre un solo incidente fino alla chiusura', async () => {
+    const sensor = await Sensor.create({ name: 'S', type: 'thermal', location: area.location, AreaId: area.id });
+    const report = temperature => iotGateway.onMessage(
+      iotGateway.topics.sensorTelemetry(sensor.id), JSON.stringify({ temperature }),
+    );
+    await Promise.all([report(80), report(81), report(82)]);
+    await report(83);
+    expect(await FireEvent.count()).toBe(1);
+    expect(iotGateway.getSensorReading(sensor.id).data.temperature).toBe(83);
+    await FireEvent.update({ status: 'extinguished' }, { where: { detectedBySensorId: sensor.id } });
+    await report(84);
+    expect(await FireEvent.count()).toBe(2);
+  });
+
+  test.each(['error', 'inactive'])('il sensore %s non avvia il dispatch', async status => {
+    const sensor = await Sensor.create({ name: 'S', status, type: 'thermal', location: area.location, AreaId: area.id });
+    await iotGateway.handleSensorTelemetry(sensor.id, { temperature: 90 });
+    expect(await FireEvent.count()).toBe(0);
+    expect(iotGateway.getSensorReading(sensor.id).data.temperature).toBe(90);
+  });
+
+  test('un sensore senza area resta in monitoraggio anche sopra soglia', async () => {
+    const sensor = await Sensor.create({ name: 'S', type: 'thermal', location: area.location });
+    const result = await iotGateway.handleSensorTelemetry(sensor.id, { temperature: 90 });
+    expect(result.fire).toBeNull();
+    expect(iotGateway.getSensorReading(sensor.id).data.temperature).toBe(90);
+  });
+
+  test('se fallisce lo storico si annulla anche lo snapshot e il pacchetto seguente passa', async () => {
+    const drone = await Drone.create({ model: 'Test', identifier: 'ATOMIC' });
+    const sample = { latitude: 0, longitude: 0, altitude: 0, speed: 0, batteryLevel: 35 };
+    const create = jest.spyOn(DroneData, 'create').mockRejectedValueOnce(new Error('history failed'));
+    try {
+      await expect(iotGateway.handleDroneTelemetry('ATOMIC', sample)).rejects.toThrow('history failed');
+    } finally {
+      create.mockRestore();
+    }
+    expect((await drone.reload()).toJSON()).toMatchObject({ online: false, lastSeenAt: null, batteryLevel: 100 });
+    await iotGateway.handleDroneTelemetry('ATOMIC', sample);
+    expect((await drone.reload()).batteryLevel).toBe(35);
+    expect(await DroneData.count()).toBe(1);
+  });
+
+  test('pacchetti simultanei conservano l’ordine anche se la seconda lettura ripristina la prima', async () => {
+    const drone = await Drone.create({ model: 'Test', identifier: 'BURST', batteryLevel: 80 });
+    const other = await Drone.create({ model: 'Test', identifier: 'OTHER' });
+    const sample = { latitude: 0, longitude: 0, altitude: 0, speed: 0 };
+    const send = (id, batteryLevel) => iotGateway.handleDroneTelemetry(id, { ...sample, batteryLevel });
+    await Promise.all([send('BURST', 70), send('OTHER', 55), send('BURST', 80)]);
+    expect((await drone.reload()).batteryLevel).toBe(80);
+    expect((await other.reload()).batteryLevel).toBe(55);
+    const history = await DroneData.findAll({ where: { droneId: 'BURST' }, order: [['id', 'ASC']] });
+    expect(history.map(row => row.batteryLevel)).toEqual([70, 80]);
   });
 
   test('handleDroneTelemetry aggiorna lo snapshot live ed emette drone:update', async () => {

@@ -130,4 +130,66 @@ describe('POST /drones/:droneId/release-agent', () => {
     expect(res.status).toBe(200);
     expect(res.body.resolvedFireEventId).toBeNull();
   });
+
+  test('due sganci simultanei non superano il carico disponibile', async () => {
+    const drone = await Drone.create({
+      identifier: 'REL-CONC', model: 'X', status: 'available', payloadCapacity: 30,
+    });
+    const target = { latitude: 37.0, longitude: 15.0 };
+    const results = await Promise.all([1, 2].map(() => request(app)
+      .post(`/drones/${drone.id}/release-agent`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ amount: 20, target })));
+
+    expect(results.map((res) => res.status).sort()).toEqual([200, 400]);
+    const reloaded = await Drone.findByPk(drone.id);
+    expect(reloaded.payloadCapacity).toBe(10);
+    const ok = results.find((res) => res.status === 200);
+    expect(ok.body.remainingPayload).toBe(10);
+    expect(ok.body.resolvedFireEventId).toBeNull();
+  });
+
+  test('lo sgancio su un incendio già estinto libera il drone orfano senza toccare endTime', async () => {
+    const area = await Area.create({
+      name: 'Zona Release Stantio',
+      location: { latitude: 37.0, longitude: 15.0 },
+      riskLevel: 'low',
+    });
+    const endTime = new Date('2026-01-02T10:00:00.000Z');
+    const fire = await FireEvent.create({
+      areaId: area.id,
+      location: 'Vecchio incendio',
+      latitude: 37.0,
+      longitude: 15.0,
+      severity: 'low',
+      status: 'extinguished',
+      startTime: new Date('2026-01-01T10:00:00.000Z'),
+      endTime,
+    });
+    const drone = await Drone.create({
+      identifier: 'REL-STALE',
+      model: 'X',
+      status: 'in_use',
+      action: 'extinguish',
+      payloadCapacity: 50,
+      fireEventId: fire.id,
+    });
+
+    const res = await request(app)
+      .post(`/drones/${drone.id}/release-agent`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ amount: 20, target: { latitude: 37.0, longitude: 15.0 } });
+
+    expect(res.status).toBe(200);
+    expect(res.body.remainingPayload).toBe(30);
+    expect(res.body.resolvedFireEventId).toBeNull();
+
+    const reloadedFire = await FireEvent.findByPk(fire.id);
+    expect(reloadedFire.status).toBe('extinguished');
+    expect(new Date(reloadedFire.endTime).toISOString()).toBe(endTime.toISOString());
+    const reloadedDrone = await Drone.findByPk(drone.id);
+    expect(reloadedDrone.toJSON()).toMatchObject({
+      status: 'available', action: 'patrol', fireEventId: null, payloadCapacity: 30,
+    });
+  });
 });

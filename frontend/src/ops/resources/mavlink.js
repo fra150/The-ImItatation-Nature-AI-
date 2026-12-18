@@ -63,16 +63,20 @@ export function mavlinkDecoder(systemId, onReading) {
       const id = v2 ? frame[7] | (frame[8] << 8) | (frame[9] << 16) : frame[5];
       const format = formats.get(id);
       // Niente chiavi nel browser: scartiamo frame firmati e flag sconosciuti.
-      if (format && !flags && length && (v2 || length === format.size)) {
-        const crc = frame[end] | (frame[end + 1] << 8);
-        if (crc !== crc16(frame.subarray(1, end), format.extra)) {
-          offset += total;
-          continue;
-        }
-        if (frame[v2 ? 5 : 3] === systemId) {
-          const reading = decode(id, frame.subarray(header, end), format.size);
-          if (reading) onReading(reading);
-        }
+      // Un candidato non valido fa avanzare di un byte: il campo length può
+      // venire da rumore e non deve inghiottire un frame valido successivo.
+      if (!format || flags || !length || (!v2 && length !== format.size)) {
+        offset += 1;
+        continue;
+      }
+      const crc = frame[end] | (frame[end + 1] << 8);
+      if (crc !== crc16(frame.subarray(1, end), format.extra)) {
+        offset += 1;
+        continue;
+      }
+      if (frame[v2 ? 5 : 3] === systemId) {
+        const reading = decode(id, frame.subarray(header, end), format.size);
+        if (reading) onReading(reading);
       }
       offset += total;
     }
@@ -80,15 +84,18 @@ export function mavlinkDecoder(systemId, onReading) {
   };
 }
 
-export async function connectMavlink({ baudRate = 57600, systemId = 1, onReading, onDisconnect, onError }) {
+export async function connectMavlink({ baudRate = 57600, systemId = 1, onReading, onDisconnect, onError, signal }) {
+  signal?.throwIfAborted();
   if (![57600, 115200].includes(baudRate)) throw new Error('Velocità seriale non supportata.');
   const parse = mavlinkDecoder(systemId, onReading);
   const serial = globalThis.navigator?.serial;
   if (!serial) throw new Error('Web Serial non disponibile in questo browser.');
   const port = await serial.requestPort();
+  signal?.throwIfAborted();
   await port.open({ baudRate });
   let reader;
   try {
+    signal?.throwIfAborted();
     reader = port.readable.getReader();
   } catch (err) {
     await port.close();
@@ -107,6 +114,7 @@ export async function connectMavlink({ baudRate = 57600, systemId = 1, onReading
       if (!stopped) onError?.(error);
     } finally {
       stopped = true;
+      signal?.removeEventListener('abort', disconnect);
       reader.releaseLock();
       try { await port.close(); } catch (error) { onError?.(error); }
       onDisconnect?.();
@@ -121,5 +129,6 @@ export async function connectMavlink({ baudRate = 57600, systemId = 1, onReading
     }
     await finished;
   }
+  signal?.addEventListener('abort', disconnect, { once: true });
   return { name: 'MAVLink · SYS ' + systemId, disconnect };
 }

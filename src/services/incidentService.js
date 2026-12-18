@@ -11,8 +11,7 @@ const { Area, Sensor, Drone, FireEvent, WeatherData } = require('../models');
 const fireWorkflow = require('./fireWorkflowService');
 const logger = require('../utils/logger');
 
-const INCIDENT_STATUSES = ['detected', 'in_progress', 'extinguished'];
-const INCIDENT_SEVERITIES = ['low', 'medium', 'high'];
+const { INCIDENT_STATUSES, INCIDENT_SEVERITIES, parseId } = fireWorkflow;
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 
@@ -35,11 +34,6 @@ function toDate(value) {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function parseId(value) {
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function parseLimit(value) {
@@ -408,35 +402,68 @@ async function updateIncident(id, changes = {}) {
   const incidentId = parseId(id);
   if (incidentId === null) return null;
 
-  const incident = await FireEvent.findByPk(incidentId);
-  if (!incident) return null;
+  const fields = {};
+  const { status, severity, description, location, latitude, longitude } = changes;
+  const hasLatitude = latitude !== undefined;
+  const hasLongitude = longitude !== undefined;
+  let explicitCoords;
+  if (hasLatitude || hasLongitude) {
+    if (!hasLatitude || !hasLongitude) {
+      throw new IncidentError(400, 'Invalid latitude/longitude pair');
+    }
+    if (latitude === null && longitude === null) {
+      // Coppia esplicita nulla: cancella le coordinate mantenendo l'etichetta.
+      explicitCoords = null;
+      fields.latitude = null;
+      fields.longitude = null;
+    } else {
+      explicitCoords = fireWorkflow.parseCoords({ latitude, longitude });
+      if (!explicitCoords) {
+        throw new IncidentError(400, 'Invalid latitude/longitude pair');
+      }
+      fields.latitude = explicitCoords.latitude;
+      fields.longitude = explicitCoords.longitude;
+    }
+  }
 
-  const { status, severity, description } = changes;
+  if (location !== undefined) {
+    if (typeof location !== 'string' || !location.trim() || location.trim().length > 255) {
+      throw new IncidentError(400, 'Invalid location');
+    }
+    fields.location = location.trim();
+    // Una location in forma "lat,lng" aggiorna anche le colonne numeriche,
+    // come già accade per la creazione; la coppia esplicita ha priorità.
+    if (explicitCoords === undefined) {
+      const coords = fireWorkflow.parseCoords(fields.location);
+      if (coords) {
+        fields.latitude = coords.latitude;
+        fields.longitude = coords.longitude;
+      }
+    }
+  }
 
   if (status !== undefined) {
     if (!INCIDENT_STATUSES.includes(status)) {
       throw new IncidentError(400, `Invalid status. Allowed: ${INCIDENT_STATUSES.join(', ')}`);
     }
-    incident.status = status;
-    incident.endTime = status === 'extinguished' ? new Date() : null;
+    fields.status = status;
   }
 
   if (severity !== undefined) {
     if (!INCIDENT_SEVERITIES.includes(severity)) {
       throw new IncidentError(400, `Invalid severity. Allowed: ${INCIDENT_SEVERITIES.join(', ')}`);
     }
-    incident.severity = severity;
+    fields.severity = severity;
   }
 
   if (description !== undefined) {
     if (description !== null && typeof description !== 'string') {
       throw new IncidentError(400, 'Invalid description');
     }
-    incident.description = description;
+    fields.description = description;
   }
 
-  await incident.save();
-  return incident;
+  return fireWorkflow.updateFireRecord(incidentId, fields);
 }
 
 /**
@@ -457,8 +484,8 @@ async function dispatchIncident(id, droneId) {
   let drone;
 
   if (droneId !== undefined && droneId !== null && droneId !== '') {
-    const requestedDroneId = Number(droneId);
-    if (!Number.isInteger(requestedDroneId) || requestedDroneId <= 0) {
+    const requestedDroneId = parseId(droneId);
+    if (!requestedDroneId) {
       throw new IncidentError(400, 'Invalid droneId');
     }
 
@@ -479,6 +506,7 @@ async function dispatchIncident(id, droneId) {
   }
 
   const assignedDrone = await fireWorkflow.assignDroneToFireEvent(drone, incident);
+  if (!assignedDrone) throw new IncidentError(409, 'Incident or drone no longer available');
   return { incident, assignedDrone, dispatched: true };
 }
 

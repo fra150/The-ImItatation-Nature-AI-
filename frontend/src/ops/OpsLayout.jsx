@@ -4,7 +4,7 @@ import { ArrowUpRight, ChartNoAxesCombined, ChevronRight, Drone, Flame, Layers, 
 import { useAuth } from '../auth';
 import Brand from '../components/Brand';
 import Landscape from '../components/Landscape';
-import { socket } from '../socket';
+import { socket, watchSocketAuth } from '../socket';
 import './ops.css';
 
 const NAV = [
@@ -31,6 +31,7 @@ export default function OpsLayout() {
     nav.current.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [pathname]);
 
+  useEffect(watchSocketAuth, []);
   useEffect(() => {
     const on = () => setLive(true);
     const off = () => setLive(false);

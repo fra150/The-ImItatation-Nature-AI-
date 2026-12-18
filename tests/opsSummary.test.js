@@ -282,4 +282,34 @@ describe('GET /api/ops/summary (SQLite in-memory)', () => {
     const res = await request(app).get('/api/ops/summary');
     expect(res.status).toBe(401);
   });
+  test('segnala anche una missione attiva che non ha mai ricevuto telemetria', async () => {
+    const drone = await Drone.create({ model: 'Demo', lastSeenAt: null });
+    const startedAt = new Date(Date.now() - 6 * 60 * 1000);
+    const mission = await Mission.create({
+      droneId: drone.id, waypoints: [], status: 'active', startedAt,
+    });
+    const res = await request(app).get('/api/ops/summary')
+      .set('Authorization', 'Bearer ops-test-token').expect(200);
+    expect(res.body.alerts).toContainEqual(expect.objectContaining({
+      type: 'mission_stale', droneId: drone.id, at: startedAt.toISOString(),
+    }));
+    await mission.destroy();
+    await drone.destroy();
+  });
+  test('il riepilogo di oggi esclude le chiusure future', async () => {
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const fire = await FireEvent.create({
+      areaId: fireDetected.areaId, location: 'Futuro', status: 'extinguished',
+      severity: 'low', startTime: new Date(), endTime: tomorrow,
+    });
+    const mission = await Mission.create({
+      droneId: offlineDrone.id, waypoints: [], status: 'completed', completedAt: tomorrow,
+    });
+    const res = await request(app).get('/api/ops/summary')
+      .set('Authorization', 'Bearer ops-test-token').expect(200);
+    expect(res.body.incidents.extinguishedToday).toBe(1);
+    expect(res.body.missions.completedToday).toBe(1);
+    await mission.destroy();
+    await fire.destroy();
+  });
 });

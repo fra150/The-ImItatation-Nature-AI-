@@ -27,6 +27,7 @@ function buildApp() {
     next();
   });
   app.use('/api/incidents', incidentRoutes);
+  app.use('/api/fire-events', require('../src/routes/fireEventRoutes'));
   app.use((error, _req, res, _next) => {
     res.status(500).json({ error: error.message });
   });
@@ -285,6 +286,94 @@ describe('Incidents API — console ops', () => {
     expect(missing.status).toBe(404);
   });
 
+  test('PATCH /api/incidents/:id aggiorna location e coordinate in modo coerente', async () => {
+    const fire = await makeFire({ location: 'Cresta nord', latitude: null, longitude: null });
+
+    const fromLocation = await request(app)
+      .patch(`/api/incidents/${fire.id}`)
+      .send({ location: ' 37.75, 15.25 ' })
+      .expect(200);
+    expect(fromLocation.body.incident.location).toBe('37.75, 15.25');
+    expect(fromLocation.body.incident.latitude).toBeCloseTo(37.75);
+    expect(fromLocation.body.incident.longitude).toBeCloseTo(15.25);
+
+    const explicit = await request(app)
+      .patch(`/api/incidents/${fire.id}`)
+      .send({ location: 'Versante sud', latitude: 37.7, longitude: 15.1 })
+      .expect(200);
+    expect(explicit.body.incident).toMatchObject({ location: 'Versante sud' });
+    expect(explicit.body.incident.latitude).toBeCloseTo(37.7);
+    expect(explicit.body.incident.longitude).toBeCloseTo(15.1);
+
+    const coordsOnly = await request(app)
+      .patch(`/api/incidents/${fire.id}`)
+      .send({ latitude: 37.8, longitude: 15.2 })
+      .expect(200);
+    expect(coordsOnly.body.incident).toMatchObject({ location: 'Versante sud' });
+    expect(coordsOnly.body.incident.latitude).toBeCloseTo(37.8);
+    expect(coordsOnly.body.incident.longitude).toBeCloseTo(15.2);
+
+    const cleared = await request(app)
+      .patch(`/api/incidents/${fire.id}`)
+      .send({ latitude: null, longitude: null })
+      .expect(200);
+    expect(cleared.body.incident.latitude).toBeNull();
+    expect(cleared.body.incident.longitude).toBeNull();
+  });
+
+  test('PATCH /api/incidents/:id rifiuta coppie di coordinate parziali o errate', async () => {
+    const fire = await makeFire();
+    for (const patch of [
+      { latitude: 37.5 },
+      { longitude: 15 },
+      { latitude: null, longitude: 15 },
+      { latitude: 91, longitude: 15 },
+      { latitude: '37.5', longitude: '15' },
+      { latitude: true, longitude: 15 },
+      { location: '  ' },
+      { location: 'x'.repeat(256) },
+    ]) {
+      await request(app).patch(`/api/incidents/${fire.id}`).send(patch).expect(400);
+    }
+    const stored = await FireEvent.findByPk(fire.id);
+    expect(stored.toJSON()).toMatchObject({
+      location: 'Cresta nord Etna', latitude: 37.75, longitude: 15,
+    });
+  });
+
+  test('un incendio con un drone assegnato rifiuta un secondo dispatch', async () => {
+    const fire = await makeFire();
+    const first = await Drone.create({
+      identifier: 'ONE-DRONE-1',
+      model: 'Skydio X10',
+      status: 'available',
+      location: { latitude: 37.75, longitude: 15 },
+    });
+    const second = await Drone.create({
+      identifier: 'ONE-DRONE-2',
+      model: 'Skydio X10',
+      status: 'available',
+      location: { latitude: 37.76, longitude: 15.01 },
+    });
+
+    await request(app)
+      .post(`/api/incidents/${fire.id}/dispatch`)
+      .send({ droneId: first.id })
+      .expect(200);
+    const secondDispatch = await request(app)
+      .post(`/api/incidents/${fire.id}/dispatch`)
+      .send({ droneId: second.id })
+      .expect(409);
+    expect(secondDispatch.body.error).toBeTruthy();
+
+    expect((await Drone.findByPk(first.id)).toJSON()).toMatchObject({
+      status: 'in_use', fireEventId: fire.id,
+    });
+    expect((await Drone.findByPk(second.id)).toJSON()).toMatchObject({
+      status: 'available', fireEventId: null,
+    });
+  });
+
   test('POST /api/incidents/:id/dispatch assegna il drone disponibile più vicino', async () => {
     const fire = await makeFire({ latitude: 37.75, longitude: 15.0 });
     const near = await Drone.create({
@@ -336,5 +425,71 @@ describe('Incidents API — console ops', () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/no available drone/i);
+  });
+  test('chiusura manuale libera la flotta senza cambiare la manutenzione o la data alla seconda richiesta', async () => {
+    const fire = await makeFire({ status: 'in_progress' });
+    const drone = await Drone.create({
+      model: 'A', status: 'in_use', action: 'extinguish', fireEventId: fire.id,
+    });
+    const maintenance = await Drone.create({
+      model: 'B', status: 'maintenance', fireEventId: fire.id,
+    });
+    const url = '/api/incidents/' + fire.id;
+    const closed = await request(app).patch(url).send({ status: 'extinguished' }).expect(200);
+    expect(closed.body.incident.endTime).toBeTruthy();
+    await drone.reload();
+    await maintenance.reload();
+    expect(drone.toJSON()).toMatchObject({ status: 'available', action: 'patrol', fireEventId: null });
+    expect(maintenance.toJSON()).toMatchObject({ status: 'maintenance', fireEventId: null });
+    const again = await request(app).patch(url).send({ status: 'extinguished' }).expect(200);
+    expect(again.body.incident.endTime).toBe(closed.body.incident.endTime);
+  });
+
+  test('creazione manuale valida i dati incendio, PUT parziale e DELETE mantengono coerente la flotta', async () => {
+    const payload = { areaId: area.id, location: 'Bosco', severity: 'high' };
+    const posted = await request(app).post('/api/fire-events').send(payload).expect(201);
+    expect(posted.body.fireEvent).toMatchObject({ ...payload, status: 'detected' });
+    const id = posted.body.fireEvent.id;
+    const url = '/api/fire-events/' + id;
+    const moved = await request(app).put(url).send({ location: '37.5, 15.5' }).expect(200);
+    expect(moved.body.fireEvent).toMatchObject({ location: '37.5, 15.5' });
+    expect(moved.body.fireEvent.latitude).toBeCloseTo(37.5);
+    expect(moved.body.fireEvent.longitude).toBeCloseTo(15.5);
+    const restored = await request(app).put(url).send({ location: 'Bosco' }).expect(200);
+    expect(restored.body.fireEvent.location).toBe('Bosco');
+    const closed = await request(app).put(url).send({ status: 'extinguished' }).expect(200);
+    expect(closed.body.fireEvent.endTime).toBeTruthy();
+    expect(closed.body.fireEvent.location).toBe('Bosco');
+    const opened = await request(app).put(url).send({ status: 'in_progress' }).expect(200);
+    expect(opened.body.fireEvent.endTime).toBeNull();
+    const drone = await Drone.create({ model: 'Demo', status: 'in_use', fireEventId: id });
+    await request(app).delete(url).expect(200);
+    await drone.reload();
+    expect(drone.toJSON()).toMatchObject({ status: 'available', fireEventId: null });
+  });
+
+  test('il rilevamento respinge severita, date e riferimenti errati senza creare incidenti', async () => {
+    for (const fields of [
+      { severity: 'bogus' },
+      { areaId: [area.id] },
+      { startTime: 'invalid' },
+      { detectedBySensorId: 9999 },
+    ]) {
+      await request(app).post('/api/fire-events/detect')
+        .send({ areaId: area.id, location: 'Bosco', ...fields }).expect(400);
+    }
+    expect(await FireEvent.count()).toBe(0);
+  });
+  test('due assegnazioni simultanee non sovrascrivono lo stesso drone', async () => {
+    const first = await makeFire();
+    const second = await makeFire();
+    const drone = await Drone.create({ model: 'Demo' });
+    const results = await Promise.all([first, second].map(fire =>
+      request(app).post('/api/incidents/' + fire.id + '/dispatch').send({ droneId: drone.id }),
+    ));
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    await drone.reload();
+    const assigned = await FireEvent.findAll({ where: { status: 'in_progress' } });
+    expect(assigned.map(fire => fire.id)).toEqual([drone.fireEventId]);
   });
 });

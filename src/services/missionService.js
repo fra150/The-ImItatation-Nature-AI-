@@ -4,6 +4,7 @@
 // incendio vengono caricati con query separate, così funziona anche prima che
 // models/index.js registri le associazioni Mission↔Drone/FireEvent.
 const iotGateway = require('./iotGateway');
+const { fleetTransaction, parseId: parsePositiveInt } = require('./fireWorkflowService');
 const Mission = require('../models/mission');
 const Drone = require('../models/drone');
 const FireEvent = require('../models/fireEvents');
@@ -28,12 +29,6 @@ function badRequest(message) {
   return error;
 }
 
-function parsePositiveInt(value) {
-  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 function parseOptionalPositiveInt(value, field) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = parsePositiveInt(value);
@@ -42,7 +37,9 @@ function parseOptionalPositiveInt(value, field) {
 }
 
 function toFiniteNumber(value) {
-  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  if (typeof value === 'string') {
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return null;
+  } else if (typeof value !== 'number') return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -79,9 +76,10 @@ function normalizeWaypoints(value) {
 }
 
 function normalizeName(value, drone) {
-  const fallback = `Missione ${drone.identifier || drone.id}`;
+  const fallback = `Missione ${drone.identifier || drone.id}`.slice(0, 255);
   if (value === null || value === undefined) return fallback;
   if (typeof value !== 'string') throw badRequest('name must be a string');
+  if (value.trim().length > 255) throw badRequest('name must be at most 255 characters');
   return value.trim() || fallback;
 }
 
@@ -213,94 +211,88 @@ async function createMission(payload = {}) {
   const drone = await Drone.findByPk(droneId);
   if (!drone) throw badRequest('Drone not found');
 
+  const fireEventId = parseOptionalPositiveInt(payload.fireEventId, 'fireEventId');
+  if (fireEventId !== null && !(await FireEvent.findByPk(fireEventId, { attributes: ['id'] }))) {
+    throw badRequest('Fire event not found');
+  }
+
   const waypoints = normalizeWaypoints(payload.waypoints);
-  const mission = await Mission.create({
+  const mission = await fleetTransaction(transaction => Mission.create({
     name: normalizeName(payload.name, drone),
     droneId,
-    fireEventId: parseOptionalPositiveInt(payload.fireEventId, 'fireEventId'),
+    fireEventId,
     waypoints,
     status: 'planned',
     notes: payload.notes === undefined ? null : normalizeNotes(payload.notes),
     createdBy: parsePositiveInt(payload.createdBy),
     startedAt: null,
     completedAt: null,
+  }, { transaction }));
+
+  if (payload.dispatch === true) return dispatchMission(mission.id);
+  return { mission: mission.toJSON(), published: false };
+}
+
+// PATCH e invio leggono lo stato sotto lo stesso lock. Due richieste
+// simultanee non possono entrambe pubblicare una missione pianificata.
+async function withLockedMission(id, work) {
+  const missionId = parsePositiveInt(id);
+  if (!missionId) return null;
+  return fleetTransaction(async (transaction) => {
+    const mission = await Mission.findByPk(missionId, { transaction, lock: transaction.LOCK.UPDATE });
+    return mission ? work(mission, transaction) : null;
   });
-
-  let published = false;
-  if (payload.dispatch === true) {
-    published = Boolean(iotGateway.sendMission(drone, waypoints));
-    if (published) {
-      mission.status = 'active';
-      mission.startedAt = new Date();
-      await mission.save();
-    }
-  }
-
-  return { mission: mission.toJSON(), published };
 }
 
 async function updateMission(id, payload = {}) {
-  const missionId = parsePositiveInt(id);
-  if (!missionId) return null;
-  const mission = await Mission.findByPk(missionId);
-  if (!mission) return null;
+  return withLockedMission(id, async (mission, transaction) => {
+    if (payload.status !== undefined) {
+      if (typeof payload.status !== 'string' || !MISSION_STATUSES.includes(payload.status)) {
+        throw badRequest(`status must be one of: ${MISSION_STATUSES.join(', ')}`);
+      }
+      const allowed = TRANSITIONS[mission.status] || [];
+      if (!allowed.includes(payload.status)) {
+        throw badRequest(`Invalid status transition: ${mission.status} -> ${payload.status}`);
+      }
 
-  if (payload.status !== undefined) {
-    if (typeof payload.status !== 'string' || !MISSION_STATUSES.includes(payload.status)) {
-      throw badRequest(`status must be one of: ${MISSION_STATUSES.join(', ')}`);
+      mission.status = payload.status;
+      if (payload.status === 'active') {
+        mission.startedAt = mission.startedAt || new Date();
+        mission.completedAt = null;
+      } else {
+        mission.completedAt = new Date();
+      }
     }
-    const allowed = TRANSITIONS[mission.status] || [];
-    if (!allowed.includes(payload.status)) {
-      throw badRequest(`Invalid status transition: ${mission.status} -> ${payload.status}`);
+
+    if (payload.notes !== undefined) {
+      mission.notes = normalizeNotes(payload.notes);
     }
 
-    mission.status = payload.status;
-    if (payload.status === 'active') {
-      mission.startedAt = mission.startedAt || new Date();
-      mission.completedAt = null;
-    } else {
-      mission.completedAt = new Date();
-    }
-  }
-
-  if (payload.notes !== undefined) {
-    mission.notes = normalizeNotes(payload.notes);
-  }
-
-  await mission.save();
-  return { mission: mission.toJSON() };
+    await mission.save({ transaction });
+    return { mission: mission.toJSON() };
+  });
 }
 
 async function dispatchMission(id) {
-  const missionId = parsePositiveInt(id);
-  if (!missionId) return null;
-  const mission = await Mission.findByPk(missionId);
-  if (!mission) return null;
+  return withLockedMission(id, async (mission, transaction) => {
+    if (mission.status !== 'planned') {
+      throw badRequest('Only planned missions can be dispatched');
+    }
 
-  const drone = await Drone.findByPk(mission.droneId);
-  if (!drone) throw badRequest('Drone not found');
+    const drone = await Drone.findByPk(mission.droneId, { transaction });
+    if (!drone) throw badRequest('Drone not found');
 
-  const waypoints = normalizeWaypoints(mission.waypoints);
-  const published = Boolean(iotGateway.sendMission(drone, waypoints));
+    const waypoints = normalizeWaypoints(mission.waypoints);
+    const published = Boolean(iotGateway.sendMission(drone, waypoints));
 
-  if (published) {
-    let changed = false;
-    if (mission.status !== 'active') {
+    if (published) {
       mission.status = 'active';
-      changed = true;
-    }
-    if (!mission.startedAt) {
       mission.startedAt = new Date();
-      changed = true;
+      await mission.save({ transaction });
     }
-    if (mission.completedAt) {
-      mission.completedAt = null;
-      changed = true;
-    }
-    if (changed) await mission.save();
-  }
 
-  return { mission: mission.toJSON(), published };
+    return { mission: mission.toJSON(), published };
+  });
 }
 
 module.exports = {

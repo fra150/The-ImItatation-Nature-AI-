@@ -56,6 +56,10 @@ test.each([{ latitude: 1 }, { latitude: 91, longitude: 0 }, { speed: -1 }, { bat
   await post('/preview', { domain: 'drones', data }).expect(422);
 });
 
+test.each([[['drones']], [{ toString: null }]])('preview rejects a non-string domain %j', async domain => {
+  await post('/preview', { domain, data: { batteryLevel: 55.8 } }).expect(422);
+});
+
 test('HTTP uses primary key, records history and discards operational fields', async () => {
   await post('/drones/' + drone.id + '/telemetry', {
     ...location, speed: 0, altitude: 0, batteryLevel: 53.8, status: 'maintenance',
@@ -71,4 +75,23 @@ test('sensor bridge only monitors, ignores spoofed identities and returns last r
   expect(await FireEvent.count()).toBe(0);
   const { body } = await request(app).get(route).set(auth('viewer')).expect(200);
   expect(body.sensors[0].last.data).toEqual({ temperature: 101 });
+});
+
+test('a shared legacy key hides ambiguous history and disables both telemetry topics', async () => {
+  const first = await Drone.create({ model: 'Fallback' });
+  const key = String(first.id);
+  const second = await Drone.create({ model: 'Conflict', identifier: key });
+  const sample = { latitude: 0, longitude: 0, speed: 0, altitude: 0 };
+  await DroneData.create({ droneId: key, ...sample });
+  const { body } = await request(app).get(route).set(auth('viewer')).expect(200);
+  await gateway.onMessage('drones/' + key + '/telemetry', JSON.stringify(sample));
+  for (const device of [first, second]) {
+    expect(body.drones.find(d => d.id === device.id).topic).toBeNull();
+    await post('/drones/' + device.id + '/telemetry', sample).expect(409);
+    const detail = await request(app).get('/drones/' + device.id).expect(200);
+    expect(detail.body.telemetry).toEqual([]);
+    await request(app).get('/drones/' + device.id + '/history').expect(409);
+    expect((await device.reload()).online).toBe(false);
+  }
+  expect(await DroneData.count({ where: { droneId: key } })).toBe(1);
 });

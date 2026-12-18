@@ -3,26 +3,26 @@
 // Engine / chart restano differiti (501): richiedono una sessione EE e
 // chartjs-node-canvas (dipendenza nativa non installata). Montato su '/api'.
 const express = require('express');
-const { check } = require('express-validator');
 const router = express.Router();
-const { validate } = require('../middleware/validator');
+const { validate, validateId, observationField, validatedBody } = require('../middleware/validator');
 const forestController = require('../controllers/forestController');
 
 // --- CRUD DB-backed (forest data) ---
-router.post(
-  '/data',
-  validate([
-    check('treeCover2000').isInt({ min: 0, max: 100 }),
-    check('loss').isBoolean(),
-    check('gain').isBoolean(),
-    check('lossYear').isInt(),
-  ]),
-  forestController.insertForestData,
-);
+const integer = (name, min = 0, max = 2147483647) => observationField(name)
+  .custom(value => ['number', 'string'].includes(typeof value)).bail().isInt({ min, max }).toInt();
+const flag = name => observationField(name)
+  .custom(value => ['boolean', 'string', 'number'].includes(typeof value)).bail().isBoolean().toBoolean();
+const forestInput = validate([
+  integer('treeCover2000', 0, 100), flag('loss'), flag('gain'), integer('lossYear'), integer('dataMask'),
+  ...['firstB30', 'firstB40', 'firstB50', 'firstB70', 'lastB30', 'lastB40', 'lastB50', 'lastB70']
+    .map(name => integer(name)),
+]);
+
+router.post('/data', forestInput, validatedBody, forestController.insertForestData);
 router.get('/data', forestController.getAllForestData);
-router.get('/data/:id', forestController.getForestDataById);
-router.put('/data/:id', forestController.updateForestData);
-router.delete('/data/:id', forestController.deleteForestData);
+router.get('/data/:id', validateId, forestController.getForestDataById);
+router.put('/data/:id', validateId, forestInput, validatedBody, forestController.updateForestData);
+router.delete('/data/:id', validateId, forestController.deleteForestData);
 
 // --- Endpoint Earth Engine differiti (501 informativo) ---
 const eeDeferred = (req, res) =>

@@ -138,9 +138,14 @@ const staleMissionAlerts = (activeMissions, drones, now) => {
     if (mission.droneId === null || mission.droneId === undefined) continue;
 
     const drone = droneById.get(String(mission.droneId));
-    if (!drone || !drone.lastSeenAt) continue;
+    if (!drone) continue;
 
-    const lastSeenMs = new Date(drone.lastSeenAt).getTime();
+    // La finestra parte dall'avvio se la telemetria manca o precede la missione.
+    const startedAt = mission.startedAt || mission.createdAt;
+    const lastSeenMs = Math.max(
+      startedAt ? new Date(startedAt).getTime() : 0,
+      drone.lastSeenAt ? new Date(drone.lastSeenAt).getTime() : 0,
+    );
     if (!Number.isFinite(lastSeenMs) || now.getTime() - lastSeenMs <= STALE_MISSION_MS) continue;
 
     alerts.push({
@@ -157,7 +162,7 @@ const staleMissionAlerts = (activeMissions, drones, now) => {
   return alerts;
 };
 
-const loadMissions = async (missionModel, startOfDay) => {
+const loadMissions = async (missionModel, startOfDay, now) => {
   if (!missionModel) return { stats: emptyMissions(), activeMissions: [] };
 
   try {
@@ -165,11 +170,11 @@ const loadMissions = async (missionModel, startOfDay) => {
       missionModel.count({ where: { status: 'planned' } }),
       missionModel.count({ where: { status: 'active' } }),
       missionModel.count({
-        where: { status: 'completed', completedAt: { [Op.gte]: startOfDay } },
+        where: { status: 'completed', completedAt: { [Op.gte]: startOfDay, [Op.lte]: now } },
       }),
       missionModel.findAll({
         where: { status: 'active' },
-        attributes: ['id', 'name', 'droneId'],
+        attributes: ['id', 'name', 'droneId', 'startedAt', 'createdAt'],
       }),
     ]);
 
@@ -221,9 +226,9 @@ const getSummary = async () => {
       attributes: ['id', 'location', 'status', 'detectedAt', 'startTime'],
     }),
     FireEvent.count({
-      where: { status: 'extinguished', endTime: { [Op.gte]: startOfDay } },
+      where: { status: 'extinguished', endTime: { [Op.gte]: startOfDay, [Op.lte]: now } },
     }),
-    loadMissions(missionModel, startOfDay),
+    loadMissions(missionModel, startOfDay, now),
   ]);
 
   const droneCounts = {

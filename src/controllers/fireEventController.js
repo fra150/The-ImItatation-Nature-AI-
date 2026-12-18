@@ -1,14 +1,11 @@
-const FireIncident = require('../models/fireEvents');
-const FireEvent = FireIncident; // stesso model: il file usa entrambi i nomi
+const FireEvent = require('../models/fireEvents');
+const incidentService = require('../services/incidentService');
 const logger = require('../utils/logger');
 const { analyzeData } = require('../services/geminiService');
 const fireWorkflow = require('../services/fireWorkflowService');
 const fireSpreadService = require('../services/fireSpreadService');
 const fireBriefingService = require('../services/fireBriefingService');
 const auditService = require('../services/auditService');
-// check/validationResult erano USATI in createFireEvent/addFireEvent ma mai
-// importati: ogni chiamata lanciava ReferenceError. Import aggiunto qui.
-const { check, validationResult } = require('express-validator');
 const { trainSupervisedClassifier,} = require('../services/classificationService/supervisedClassification');
 const {trainUnsupervisedClusterer,} = require('../services/classificationService/unsupervisedClassification');
 const { createCompositeImage } = require('../services/classificationService/dataPreparation');
@@ -126,170 +123,52 @@ const getFireEventsCsv = async (req, res, next) => {
   }
 };
 
-/**
- * Creates a new fire event
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- * @returns {Object} FireEvent
- */
+function handleFireError(error, res, next) {
+  if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+  return next(error);
+}
+
+// Inserimento manuale senza assegnazione automatica. Supporta anche i nomi
+// storici "sensorId" e "date" del vecchio form.
 const createFireEvent = async (req, res, next) => {
-  await check('sensorId', 'Sensor ID is required').notEmpty().run(req);
-  await check('location', 'Location is required').notEmpty().run(req);
-  await check('status', 'Status is required').notEmpty().run(req);
-  await check('severity', 'Severity is required').notEmpty().run(req);
-  await check('date', 'Date is required').notEmpty().run(req);
-
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
-  }
-
+  const body = req.body || {};
   try {
-    const { sensorId, location, status, severity, date } = req.body;
-    const fireEvent = await FireEvent.create({ sensorId, location, status, severity, date });
-    res.status(201).json({ message: 'Fire event created successfully', fireEvent });
+    const fireEvent = await fireWorkflow.createFireEvent({
+      ...body,
+      detectedBySensorId: body.detectedBySensorId ?? body.sensorId,
+      startTime: body.startTime ?? body.date,
+    }, body.status);
+    return res.status(201).json({ message: 'Fire event created successfully', fireEvent });
   } catch (error) {
-    logger.error('Error creating fire event:', error);
-    res.status(500).json({ error: 'Failed to create fire event' });
-    next(error);
+    return handleFireError(error, res, next);
   }
 };
 
-/**
- * Updates an existing fire event
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- * @returns {Object} FireEvent
- */
 const updateFireEvent = async (req, res, next) => {
-  const { id } = req.params;
-  const { status, severity, location } = req.body;
   try {
-    const fireEvent = await FireEvent.findByPk(id);
-    if (!fireEvent) {
-      return res.status(404).json({ error: 'Fire event not found' });
-    }
-    fireEvent.status = status;
-    fireEvent.severity = severity;
-    fireEvent.location = location;
-    await fireEvent.save();
-    res.json({ message: 'Fire event updated successfully', fireEvent });
+    const fireEvent = await incidentService.updateIncident(req.params.id, req.body || {});
+    if (!fireEvent) return res.status(404).json({ error: 'Fire event not found' });
+    return res.json({ message: 'Fire event updated successfully', fireEvent });
   } catch (error) {
-    logger.error('Error updating fire event:', error);
-    res.status(500).json({ error: 'Failed to update fire event' });
-    next(error);
+    return handleFireError(error, res, next);
   }
 };
 
-/**
- * Deletes an existing fire event
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- * @returns {Object} Message
- */
 const deleteFireEvent = async (req, res, next) => {
-  const { id } = req.params;
   try {
-    const fireEvent = await FireEvent.findByPk(id);
-    if (!fireEvent) {
-      return res.status(404).json({ error: 'Fire event not found' });
-    }
-    await fireEvent.destroy();
-    res.json({ message: 'Fire event deleted successfully' });
+    const id = fireWorkflow.parseId(req.params.id);
+    const fire = id && await fireWorkflow.updateFireRecord(id, {}, { remove: true });
+    if (!fire) return res.status(404).json({ error: 'Fire event not found' });
+    return res.json({ message: 'Fire event deleted successfully' });
   } catch (error) {
-    logger.error('Error deleting fire event:', error);
-    res.status(500).json({ error: 'Failed to delete fire event' });
-    next(error);
+    return handleFireError(error, res, next);
   }
 };
 
-// Adds a new fire event
-const addFireEvent = async (req, res) => {
-  try {
-    // Validation
-    await Promise.all([
-      check('sensorId', 'Sensor ID is required').notEmpty().run(req),
-      check('location', 'Location is required').notEmpty().run(req),
-      check('status', 'Status is required').notEmpty().run(req),
-      check('model', 'Model is required').notEmpty().run(req),
-      check('serialNumber', 'Serial Number is required').notEmpty().run(req),
-      check('firmwareVersion', 'Firmware Version is required').notEmpty().run(req),
-      check('hardwareVersion', 'Hardware Version is required').notEmpty().run(req),
-      check('softwareVersion', 'Software Version is required').notEmpty().run(req),
-      check('description', 'Description is required').notEmpty().run(req),
-      check('manufacturer', 'Manufacturer is required').notEmpty().run(req),
-      check('name', 'Name is required').notEmpty().run(req),
-      check('type', 'Type is required').notEmpty().run(req),
-      check('date', 'Date is required').notEmpty().run(req),
-    ]);
-
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({ errors: errors.array() });
-    }
-
-    // Creation of the event
-    const {
-      sensorId,
-      location,
-      status,
-      model,
-      serialNumber,
-      firmwareVersion,
-      hardwareVersion,
-      softwareVersion,
-      description,
-      manufacturer,
-      name,
-      type,
-      date,
-    } = req.body;
-
-    const fireEvent = await FireEvent.create({
-      sensorId,
-      location,
-      status,
-      model,
-      serialNumber,
-      firmwareVersion,
-      hardwareVersion,
-      softwareVersion,
-      description,
-      manufacturer,
-      name,
-      type,
-      date,
-    });
-
-    res.status(201).json(fireEvent);
-  } catch (error) {
-    logger.error('Error adding fire event:', error);
-    res.status(500).json({ error: 'Failed to add fire event' });
-  }
-};
-
-// Fetches all active fire incidents
 const getActiveFireIncidents = async (req, res, next) => {
   try {
-    const activeFires = await FireIncident.findAll({ where: { status: 'active' } });
+    const activeFires = await FireEvent.findAll({ where: { status: fireWorkflow.ACTIVE_FIRE_STATUSES } });
     res.status(200).json(activeFires);
-  } catch (error) {
-    next(error);
-  }
-};
-
-// Updates the status of a fire incident
-const updateFireIncidentStatus = async (req, res, next) => {
-  const { id } = req.params;
-  const { status } = req.body;
-  try {
-    const fireIncident = await FireIncident.findByPk(id);
-    if (!fireIncident) {
-      return res.status(404).json({ error: 'Fire incident not found' });
-    }
-    fireIncident.status = status;
-    await fireIncident.save();
-    res.json(fireIncident);
   } catch (error) {
     next(error);
   }
@@ -309,7 +188,7 @@ const assignDronesToFires = async (req, res, next) => {
 // Endpoint che chiude il loop "Bot Padre controlla i droni": riceve un
 // rilevamento (areaId + coordinate + severity) e restituisce l'incendio creato
 // e il drone assegnato (o dispatched:false se nessun drone è disponibile).
-const detectAndDispatch = async (req, res) => {
+const detectAndDispatch = async (req, res, next) => {
   try {
     const result = await fireWorkflow.detectAndDispatch(req.body);
     await auditService.record({
@@ -326,8 +205,7 @@ const detectAndDispatch = async (req, res) => {
     });
     res.status(201).json(result);
   } catch (error) {
-    logger.warn(`detectAndDispatch rejected: ${error.message}`);
-    res.status(400).json({ error: error.message });
+    return handleFireError(error, res, next);
   }
 };
 
@@ -392,9 +270,9 @@ function calculateFireIntensity(temperature, humidity, windSpeed) {
 }
 
 module.exports = {
-  addFireEvent,
+  addFireEvent: createFireEvent,
   getActiveFireIncidents,
-  updateFireIncidentStatus,
+  updateFireIncidentStatus: updateFireEvent,
   assignDronesToFires,
   detectAndDispatch,
   getFireSpreadEstimate,
@@ -409,29 +287,3 @@ module.exports = {
   classifyFireEvent,
   clusterFireEvent,
 };
-
-/* In this code, I have created a module to handle fire events in a system.
-The module includes various functions to perform operations such as getting, creating, updating, and deleting fire events.
-for `analyze FireEvent Data` I created a link with gemini AI.
-I also inserted two classification examples both linked to service classificationService,they are just two incomplete examples
-getAllFireEvents: This function retrieves all fire events from the database and returns them as a response.
-createFireEvent: This function creates a new fire event in the database. Before creating the event,
-the code checks that all necessary fields are present in the request. If a field is missing, the function returns an error.
-updateFireEvent: This function updates an existing fire event in the database. The function retrieves the event from the database using the ID provided in the request.
-If the event does not exist, the function returns an error. Otherwise, the function updates the event's fields with the new values provided in the request and saves the updated event to the database.
-deleteFireEvent: This function deletes an existing fire event from the database.
-The function retrieves the event from the database using the ID provided in the request. If the event does not exist, the function returns an error.
-Otherwise, the function deletes the event from the database.
-addFireEvent: This function adds a new fire event to the database. Before adding the event,
-the code checks that all necessary fields are present in the request. If a field is missing, the function returns an error. Otherwise,
-the function creates a new fire event in the database using the values provided in the request.
-getActiveFireIncidents: This function retrieves all active fire incidents from the database and returns them as a response.
-updateFireIncidentStatus: This function updates the status of an existing fire incident in the database.
-The function retrieves the incident from the database using the ID provided in the request. If the incident does not exist, the function returns an error.
-Otherwise, the function updates the incident's status with the new value provided in the request and saves the updated incident to the database.
-assignDronesToFires: This function automatically assigns drones to detected fires.
-The function retrieves all active fire incidents from the database and all available drones from the database. For each fire incident, the function finds the nearest drone using the findNearestDrone function.
-If a drone is available, the function assigns the drone to the fire incident using the assignDroneToFire function.
-calculateFireIntensity: This function calculates the intensity of the fire based on various parameters.
-The function uses a mathematical formula to calculate the fire intensity based on temperature, humidity, and wind speed.
-The function returns the estimated fire intensity.*/

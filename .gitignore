@@ -91,6 +91,17 @@ gcp-*.json
 # Database SQLite locale (dev) — non committare
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+# Copie di sicurezza/manuali create dalle procedure del RUNBOOK
+*.pre-seed-*
+*.pre-restore-*
+*.restore-*
+*.bad-*
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

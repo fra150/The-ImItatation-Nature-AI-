@@ -11,6 +11,7 @@
 const jwt = require('jsonwebtoken');
 const logger = require('../utils/logger');
 const environment = require('../config/environment');
+const { validAccessClaims } = require('../utils/accessClaims');
 const { buildCorsOptions } = require('../middleware/security');
 
 let io = null;
@@ -25,6 +26,7 @@ function socketAuth(socket, next) {
   if (!token) return next(new Error('unauthorized: missing token'));
   try {
     const decoded = jwt.verify(token, environment.jwtSecret);
+    if (!validAccessClaims(decoded)) return next(new Error('unauthorized: invalid token'));
     socket.user = { id: decoded.id, role: decoded.role };
     return next();
   } catch {

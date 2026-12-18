@@ -1,6 +1,6 @@
 const Sensor = require('../models/sensor');
 const logger = require('../utils/logger');
-const { validationResult } = require('express-validator');
+const { isFloat } = require('validator');
 const { trainSupervisedClassifier,} = require('../services/classificationService/supervisedClassification');
 const {trainUnsupervisedClusterer,} = require('../services/classificationService/unsupervisedClassification');
 const { createCompositeImage } = require('../services/classificationService/dataPreparation');
@@ -33,17 +33,52 @@ const parseAreaId = (value) => {
   return Number.isInteger(parsed) && parsed > 0 && parsed <= 2147483647 ? parsed : NaN;
 };
 
-function validateSensorFields(body) {
+const sensorTextFields = [
+  'name', 'manufacturer', 'model', 'serialNumber',
+  'firmwareVersion', 'hardwareVersion', 'softwareVersion', 'description',
+];
+const nullableSensorTextFields = new Set(sensorTextFields.filter(field => field !== 'name'));
+const sensorFields = [...sensorTextFields, 'type', 'status', 'location'];
+
+function validCoordinate(value, limit) {
+  return ['number', 'string'].includes(typeof value) &&
+    isFloat(String(value), { min: -limit, max: limit }) && Number.isFinite(Number(value));
+}
+
+function validateSensorFields(body, { allowNullOptional = false } = {}) {
+  if (!sensorFields.some(field => body[field] !== undefined) &&
+      body.AreaId === undefined && body.areaId === undefined) {
+    return 'No sensor fields provided';
+  }
   if (body.type !== undefined && !SENSOR_TYPES.includes(body.type)) {
     return `type must be one of: ${SENSOR_TYPES.join(', ')}`;
   }
   if (body.status !== undefined && !SENSOR_STATUSES.includes(body.status)) {
     return `status must be one of: ${SENSOR_STATUSES.join(', ')}`;
   }
-  if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) {
-    return 'name must be a non-empty string';
+  for (const field of sensorTextFields) {
+    const value = body[field];
+    if (value === undefined) continue;
+    // In modifica i campi testuali opzionali possono essere svuotati con null
+    // o "": vengono normalizzati a null. Spazi soli restano input non valido.
+    if (value === null || (value === '' && allowNullOptional)) {
+      if (allowNullOptional && nullableSensorTextFields.has(field)) {
+        body[field] = null;
+        continue;
+      }
+      return 'Invalid sensor field: ' + field;
+    }
+    if (typeof value !== 'string' || !value.trim() || (field !== 'description' && value.length > 255)) {
+      return 'Invalid sensor field: ' + field;
+    }
   }
-  if (body.location !== undefined && body.location === null) return 'location is required';
+  if (body.location !== undefined) {
+    const { latitude, longitude } = body.location || {};
+    if (!validCoordinate(latitude, 90) || !validCoordinate(longitude, 180)) {
+      return 'Provide valid latitude and longitude';
+    }
+    body.location = { ...body.location, latitude: Number(latitude), longitude: Number(longitude) };
+  }
   const area = parseAreaId(body.AreaId !== undefined ? body.AreaId : body.areaId);
   if (Number.isNaN(area)) return 'AreaId must be a positive integer or null';
   if (body.AreaId !== undefined && body.areaId !== undefined && area !== parseAreaId(body.areaId)) {
@@ -77,6 +112,7 @@ const clustersensorController = async (req, res) => {
 // Function to get sensors by type
 const getSensorsByType = async (req, res) => {
   const { type } = req.params;
+  if (!SENSOR_TYPES.includes(type)) return res.status(400).json({ error: 'Invalid sensor type' });
   try {
     const sensors = await Sensor.findAll({ where: { type } });
     res.json({
@@ -112,10 +148,6 @@ const getAllSensors = async (req, res) => {
  * @returns {Object} Sensor
  */
 const createSensor = async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
-  }
 
   const error = validateSensorFields(req.body);
   if (error) return res.status(400).json({ error });
@@ -168,10 +200,6 @@ const createSensor = async (req, res) => {
  * @returns {Object} Sensor
  */
 const updateSensor = async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
-  }
   try {
     const { id } = req.params;
     const body = req.body || {};
@@ -180,24 +208,11 @@ const updateSensor = async (req, res) => {
       return res.status(404).json({ error: 'Sensor not found' });
     }
 
-    const error = validateSensorFields(body);
+    const error = validateSensorFields(body, { allowNullOptional: true });
     if (error) return res.status(400).json({ error });
 
     // Whitelist: niente aggiornamenti arbitrari dal body.
-    const fields = [
-      'type',
-      'name',
-      'description',
-      'manufacturer',
-      'model',
-      'serialNumber',
-      'firmwareVersion',
-      'hardwareVersion',
-      'softwareVersion',
-      'location',
-      'status',
-    ];
-    for (const field of fields) {
+    for (const field of sensorFields) {
       if (body[field] !== undefined) sensor[field] = body[field];
     }
     if (body.AreaId !== undefined || body.areaId !== undefined) {

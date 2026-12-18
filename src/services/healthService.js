@@ -5,7 +5,7 @@
 //
 // Contratto:
 //   liveness()  -> sempre `{ status: 'ok', ... }` se il processo è vivo.
-//   healthSnapshot({ sequelize, mqttClient, startedAt })
+//   healthSnapshot({ sequelize, mqttClient, mqttStatus, startedAt })
 //               -> snapshot con DB (`SELECT 1`, timeout ~2s), MQTT, memoria,
 //                  uptime e versione. Non lancia MAI: un check rotto diventa
 //                  `status: 'error'` / `degraded`, non un 500 non gestito.
@@ -151,11 +151,15 @@ async function checkDatabase(sequelize, timeoutMs = DEFAULT_DB_TIMEOUT_MS) {
 
 // null/undefined = feature non configurata, NON un guasto: l'app deve restare
 // `ok` in demo/dev senza broker MQTT.
-function checkMqtt(mqttClient) {
-  if (mqttClient === null || mqttClient === undefined) {
-    return { status: 'disabled' };
-  }
+function checkMqtt(mqttClient, mqttStatus) {
   try {
+    // Socket connesso e sottoscrizioni confermate sono due fasi distinte.
+    // Il gateway conosce anche i tentativi falliti prima di creare il client.
+    if (mqttStatus?.configured) {
+      if (!mqttStatus.connected) return { status: 'disconnected' };
+      return { status: 'connected', subscribed: mqttStatus.subscribed === true };
+    }
+    if (mqttClient == null) return { status: 'disabled' };
     return { status: mqttClient.connected === true ? 'connected' : 'disconnected' };
   } catch (_) {
     return { status: 'disconnected' };
@@ -194,12 +198,12 @@ async function healthSnapshot(options) {
     const started = normalizeStartedAt(opts.startedAt);
 
     const database = await checkDatabase(opts.sequelize, dbTimeoutMs);
-    const mqtt = checkMqtt(opts.mqttClient);
+    const mqtt = checkMqtt(opts.mqttClient, opts.mqttStatus);
 
     // Il DB è obbligatorio; MQTT assente è una degradazione voluta
     // (feature opzionale). Un client presente ma disconnesso degrada.
-    const status =
-      database.status === 'ok' && mqtt.status !== 'disconnected' ? 'ok' : 'degraded';
+    const mqttReady = mqtt.status !== 'disconnected' && mqtt.subscribed !== false;
+    const status = database.status === 'ok' && mqttReady ? 'ok' : 'degraded';
 
     return {
       status,

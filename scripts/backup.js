@@ -6,16 +6,17 @@
 // Uso:
 //   node scripts/backup.js [--out <dir>] [--retention-days <giorni>] [--dry-run]
 //
-// SQLite: VACUUM INTO su un file temporaneo nella dir di output, verifica
-// `PRAGMA integrity_check`, gzip, verifica del gzip decompresso (il backup è
-// riapribile e contiene un DB SQLite valido), poi retention.
+// SQLite: valida header e integrità della sorgente, VACUUM INTO su un file
+// temporaneo nella dir di output, verifica `PRAGMA integrity_check`, gzip,
+// verifica del gzip decompresso (il backup è riapribile e contiene un DB SQLite
+// valido), poi retention.
 //
 // PostgreSQL (DB_DIALECT=postgres o DATABASE_URL): pg_dump in formato custom,
-// verifica dell'header PGDMP e rename finale. La password non viene mai
-// stampata: viaggia solo nella env del processo figlio (PGPASSWORD).
+// lettura integrale con pg_restore offline e rename finale. Solo pg_dump
+// riceve la password nella env del processo figlio (PGPASSWORD).
 //
 // Exit code: 0 ok, 1 backup/verifica fallita, 2 argomenti/config non validi,
-// 3 pg_dump non trovato nel PATH (o non eseguibile).
+// 3 pg_dump o pg_restore non trovato.
 //
 // Progettato per girare anche a caldo: VACUUM INTO legge uno snapshot
 // consistente e non modifica il database sorgente. Per PostgreSQL pg_dump
@@ -28,7 +29,8 @@ const fsp = fs.promises;
 const path = require('path');
 const zlib = require('zlib');
 const { promisify } = require('util');
-const { spawn, spawnSync } = require('child_process');
+const childProcess = require('child_process');
+const { devNull } = require('os');
 const sqlite3 = require('sqlite3');
 
 const gzip = promisify(zlib.gzip);
@@ -49,6 +51,7 @@ const EXIT_CODES = Object.freeze({
   FAILURE: 1,
   USAGE: 2,
   PG_DUMP_MISSING: 3,
+  PG_RESTORE_MISSING: 3,
 });
 
 class BackupError extends Error {
@@ -78,9 +81,10 @@ Opzioni:
 Dialect: DB_DIALECT=sqlite (default) oppure DB_DIALECT=postgres / DATABASE_URL.
 Variabili SQLite: DB_STORAGE (default: ./database.sqlite).
 Variabili PostgreSQL: DATABASE_URL oppure DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASS.
-Se pg_dump non è nel PATH, impostare PG_DUMP_BIN con il percorso dell'eseguibile.
+PostgreSQL richiede pg_dump e pg_restore. Usare PG_DUMP_BIN e PG_RESTORE_BIN
+per indicare percorsi personalizzati. La verifica non si collega al database.
 
-Exit code: 0 ok, 1 errore, 2 argomenti/config, 3 pg_dump mancante.`;
+Exit code: 0 ok, 1 errore, 2 argomenti/config, 3 pg_dump o pg_restore mancante.`;
 
 function usageError(message) {
   return new BackupError(message, { exitCode: EXIT_CODES.USAGE, code: 'INVALID_ARGUMENTS' });
@@ -411,6 +415,60 @@ async function assertSqliteIntegrity(filePath) {
   }
 }
 
+// Un file SQLite troncato ma non vuoto può essere ancora aperto da SQLite.
+// Senza questo controllo `VACUUM INTO` produrrebbe un backup valido ma vuoto
+// (o parziale) e la retention potrebbe cancellare le copie sane.
+const SQLITE_HEADER_SIZE = 100;
+const SQLITE_MAGIC = 'SQLite format 3\u0000';
+
+async function assertSqliteHeader(filePath, fileSize) {
+  if (fileSize < SQLITE_HEADER_SIZE) {
+    throw new BackupError(`Database SQLite troncato (${fileSize} byte): ${filePath}`, {
+      code: 'SQLITE_DB_INVALID',
+    });
+  }
+  const header = Buffer.alloc(SQLITE_HEADER_SIZE);
+  const handle = await fsp.open(filePath, 'r');
+  let bytesRead;
+  try {
+    ({ bytesRead } = await handle.read(header, 0, header.length, 0));
+  } finally {
+    await handle.close();
+  }
+  if (bytesRead < SQLITE_HEADER_SIZE || header.subarray(0, 16).toString('latin1') !== SQLITE_MAGIC) {
+    throw new BackupError(`Database SQLite non valido (header assente o corrotto): ${filePath}`, {
+      code: 'SQLITE_DB_INVALID',
+    });
+  }
+  const rawPageSize = header.readUInt16BE(16);
+  const pageSize = rawPageSize === 1 ? 65536 : rawPageSize;
+  if (pageSize < 512 || pageSize > 65536 || (pageSize & (pageSize - 1)) !== 0) {
+    throw new BackupError(`Database SQLite non valido (page size ${rawPageSize}): ${filePath}`, {
+      code: 'SQLITE_DB_INVALID',
+    });
+  }
+  if (fileSize % pageSize !== 0) {
+    throw new BackupError(
+      `Database SQLite troncato o non allineato a ${pageSize} byte (${fileSize} byte): ${filePath}`,
+      { code: 'SQLITE_DB_INVALID' },
+    );
+  }
+  // L'in-header database size è valido solo se version-valid-for coincide con
+  // il change counter (offset 24 e 92). In modalità WAL il file principale può
+  // restare indietro rispetto al WAL, ma la sua dimensione resta coerente con
+  // l'header fino al checkpoint.
+  const changeCounter = header.readUInt32BE(24);
+  const headerPages = header.readUInt32BE(28);
+  const versionValidFor = header.readUInt32BE(92);
+  const filePages = fileSize / pageSize;
+  if (changeCounter === versionValidFor && headerPages !== 0 && headerPages !== filePages) {
+    throw new BackupError(
+      `Database SQLite troncato: header ${headerPages} pagine, file ${filePages} pagine: ${filePath}`,
+      { code: 'SQLITE_DB_INVALID' },
+    );
+  }
+}
+
 async function vacuumInto(sourcePath, targetPath) {
   let db;
   try {
@@ -464,6 +522,7 @@ async function verifyGzippedSqlite(gzPath, outDir) {
 
 async function backupSqlite(options, artifact) {
   const sourcePath = resolveSqlitePath(options);
+  let sourceSize;
 
   try {
     const stat = await fsp.stat(sourcePath);
@@ -477,6 +536,7 @@ async function backupSqlite(options, artifact) {
     if (!stat.isFile()) {
       throw new BackupError(`DB_STORAGE non è un file: ${sourcePath}`);
     }
+    sourceSize = stat.size;
   } catch (error) {
     if (error instanceof BackupError) throw error;
     if (error.code === 'ENOENT') {
@@ -491,11 +551,15 @@ async function backupSqlite(options, artifact) {
     });
   }
 
+  await assertSqliteHeader(sourcePath, sourceSize);
   await assertFileDoesNotExist(artifact.tmpPath, 'File temporaneo di backup');
   await assertFileDoesNotExist(artifact.finalPath, 'Backup di output');
 
   const staged = artifact.tmpPath + '.gz';
   try {
+    // Verifica la sorgente prima di VACUUM INTO: un DB corrotto può produrre
+    // un backup vuoto che supera comunque integrity_check sul risultato.
+    await assertSqliteIntegrity(sourcePath);
     await vacuumInto(sourcePath, artifact.tmpPath);
     // Verifica del file SQLite appena creato, PRIMA di comprimerlo.
     await assertSqliteIntegrity(artifact.tmpPath);
@@ -534,33 +598,47 @@ async function backupSqlite(options, artifact) {
 // PostgreSQL
 // ---------------------------------------------------------------------------
 
-function locatePgDump(bin) {
-  const result = spawnSync(bin, ['--version'], { encoding: 'utf8', windowsHide: true });
+function pgRestoreBin(dumpBin) {
+  // Mantiene la versione del client se PG_DUMP_BIN indica una directory,
+  // anche su Windows (es. C:\Program Files\PostgreSQL\16\bin\pg_dump.exe).
+  const restore = /\.exe$/i.test(dumpBin) ? 'pg_restore.exe' : 'pg_restore';
+  return path.basename(dumpBin) === dumpBin ? restore : path.resolve(path.dirname(dumpBin), restore);
+}
+
+function offlineEnv() {
+  // Nessuna credenziale, variabile PG* o segreto applicativo al verificatore.
+  const allowed = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|TMPDIR|TEMP|TMP|LANG|LC_ALL|LC_MESSAGES|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH)$/i;
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.test(name)));
+}
+
+function locatePgTool(tool, bin) {
+  const result = childProcess.spawnSync(bin, ['--version'], { encoding: 'utf8', windowsHide: true, env: offlineEnv() });
+  const prefix = tool.toUpperCase();
   if (result.error && result.error.code === 'ENOENT') {
     throw new BackupError(
-      `pg_dump non trovato nel PATH (comando: "${bin}"). ` +
-        'Installare postgresql-client oppure impostare PG_DUMP_BIN con il percorso completo.',
-      { exitCode: EXIT_CODES.PG_DUMP_MISSING, code: 'PG_DUMP_MISSING', cause: result.error },
+      `${tool} non trovato (comando: "${bin}"). Installare postgresql-client oppure impostare ${prefix}_BIN.`,
+      { exitCode: EXIT_CODES[prefix + '_MISSING'], code: prefix + '_MISSING', cause: result.error },
     );
   }
   if (result.error) {
-    throw new BackupError(`Impossibile eseguire pg_dump ("${bin}"): ${result.error.message}`, {
-      code: 'PG_DUMP_UNAVAILABLE',
+    throw new BackupError(`Impossibile eseguire ${tool} ("${bin}"): ${result.error.message}`, {
+      code: prefix + '_UNAVAILABLE',
       cause: result.error,
     });
   }
   if (result.status !== 0) {
     throw new BackupError(
-      `pg_dump non eseguibile ("${bin}"): ${sanitize(result.stderr || result.stdout).trim() || `exit ${result.status}`}`,
-      { code: 'PG_DUMP_UNAVAILABLE' },
+      `${tool} non eseguibile ("${bin}"): ${sanitize(result.stderr || result.stdout).trim() || `exit ${result.status}`}`,
+      { code: prefix + '_UNAVAILABLE' },
     );
   }
-  return (result.stdout || '').trim() || 'pg_dump';
+  return (result.stdout || '').trim() || tool;
 }
 
-function runPgDump(bin, args, env, target) {
+function runPgTool(tool, bin, args, env, target) {
+  const prefix = tool.toUpperCase();
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
+    const child = childProcess.spawn(bin, args, {
       env,
       windowsHide: true,
       stdio: ['ignore', 'ignore', 'pipe'],
@@ -574,14 +652,13 @@ function runPgDump(bin, args, env, target) {
     child.on('error', (error) => {
       if (error.code === 'ENOENT') {
         reject(new BackupError(
-          `pg_dump non trovato nel PATH (comando: "${bin}"). ` +
-            'Installare postgresql-client oppure impostare PG_DUMP_BIN.',
-          { exitCode: EXIT_CODES.PG_DUMP_MISSING, code: 'PG_DUMP_MISSING', cause: error },
+          `${tool} non trovato (comando: "${bin}"). Installare postgresql-client oppure impostare ${prefix}_BIN.`,
+          { exitCode: EXIT_CODES[prefix + '_MISSING'], code: prefix + '_MISSING', cause: error },
         ));
         return;
       }
-      reject(new BackupError(`Impossibile avviare pg_dump: ${sanitize(error.message, target)}`, {
-        code: 'PG_DUMP_UNAVAILABLE',
+      reject(new BackupError(`Impossibile avviare ${tool}: ${sanitize(error.message, target)}`, {
+        code: prefix + '_UNAVAILABLE',
         cause: error,
       }));
     });
@@ -593,8 +670,8 @@ function runPgDump(bin, args, env, target) {
       }
       const detail = sanitize(stderr, target).trim().split(/\r?\n/).slice(-8).join(' | ');
       reject(new BackupError(
-        `pg_dump terminato con codice ${code}${detail ? `: ${detail}` : ''}`,
-        { code: 'PG_DUMP_FAILED' },
+        `${tool} terminato con codice ${code}${detail ? `: ${detail}` : ''}`,
+        { code: prefix + '_FAILED' },
       ));
     });
   });
@@ -616,7 +693,7 @@ function buildPgArgs(tmpPath, target) {
   return args;
 }
 
-async function backupPostgres(options, artifact, pgVersion) {
+async function backupPostgres(options, artifact, clients) {
   const target = resolvePostgresTarget(options);
   await assertFileDoesNotExist(artifact.tmpPath, 'File temporaneo di backup');
   await assertFileDoesNotExist(artifact.finalPath, 'Backup di output');
@@ -625,12 +702,11 @@ async function backupPostgres(options, artifact, pgVersion) {
   if (target.password) env.PGPASSWORD = target.password;
   if (target.sslmode) env.PGSSLMODE = target.sslmode;
 
-  const pgDumpBin = options.pgDumpBin || process.env.PG_DUMP_BIN || 'pg_dump';
   const args = buildPgArgs(artifact.tmpPath, target);
   let renamed = false;
 
   try {
-    await runPgDump(pgDumpBin, args, env, target);
+    await runPgTool('pg_dump', clients.dump, args, env, target);
 
     const tmpStat = await fsp.stat(artifact.tmpPath);
     if (tmpStat.size === 0) {
@@ -649,6 +725,11 @@ async function backupPostgres(options, artifact, pgVersion) {
       });
     }
 
+    // --list leggerebbe solo il catalogo. Senza --dbname pg_restore genera
+    // SQL nel dispositivo nullo, leggendo anche i blocchi dati compressi.
+    await runPgTool('pg_restore', clients.restore, [
+      '--format=custom', '--exit-on-error', '--no-password', '--file', devNull, artifact.tmpPath,
+    ], offlineEnv(), target);
     await fsp.rename(artifact.tmpPath, artifact.finalPath);
     renamed = true;
     await fsp.chmod(artifact.finalPath, 0o600).catch(() => {});
@@ -659,7 +740,7 @@ async function backupPostgres(options, artifact, pgVersion) {
       sourceDisplay: displayPgTarget(target),
       file: artifact.finalPath,
       size: finalStat.size,
-      verification: `pg_dump custom (PGDMP) ok — ${pgVersion}`,
+      verification: `Archivio custom letto integralmente — ${clients.dumpVersion}, ${clients.restoreVersion}`,
     };
   } catch (error) {
     await safeUnlink(artifact.tmpPath).catch(() => {});
@@ -744,11 +825,17 @@ async function runBackup(rawOptions = {}) {
     };
   }
 
-  // pg_dump va verificato PRIMA di creare cartelle o file: se manca, il
+  // Verifica entrambi i client prima di creare cartelle o file. Se mancano, il
   // comando deve fallire subito con exit code dedicato e senza effetti.
-  let pgVersion = null;
+  let clients;
   if (dialect === 'postgres') {
-    pgVersion = locatePgDump(options.pgDumpBin || process.env.PG_DUMP_BIN || 'pg_dump');
+    const dump = options.pgDumpBin || process.env.PG_DUMP_BIN || 'pg_dump';
+    const restore = options.pgRestoreBin || process.env.PG_RESTORE_BIN || pgRestoreBin(dump);
+    clients = {
+      dump, restore,
+      dumpVersion: locatePgTool('pg_dump', dump),
+      restoreVersion: locatePgTool('pg_restore', restore),
+    };
   }
 
   try {
@@ -768,7 +855,7 @@ async function runBackup(rawOptions = {}) {
   try {
     result = dialect === 'sqlite'
       ? await backupSqlite(options, artifact)
-      : await backupPostgres(options, artifact, pgVersion);
+      : await backupPostgres(options, artifact, clients);
   } finally {
     await fsp.rmdir(staging).catch(() => {});
   }
@@ -853,9 +940,6 @@ async function main(argv = process.argv.slice(2)) {
   } catch (error) {
     const exitCode = error.exitCode || EXIT_CODES.FAILURE;
     console.error(`❌ Backup fallito: ${error.message}`);
-    if (error.code === 'PG_DUMP_MISSING') {
-      console.error('   Suggerimento: installare postgresql-client o impostare PG_DUMP_BIN.');
-    }
     if (exitCode === EXIT_CODES.USAGE) {
       console.error('   Usa --help per la sintassi.');
     }

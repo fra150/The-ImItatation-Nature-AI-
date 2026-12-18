@@ -62,6 +62,43 @@ describe('migrations (SQLite :memory: dedicato)', () => {
     }
   });
 
+  test.each(['users', 'USERS', 'Areas'])(
+    'up rifiuta una tabella preesistente %s senza acquisirne i dati',
+    async table => {
+      const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+      try {
+        const qi = db.getQueryInterface();
+        await qi.createTable(table, { id: { type: Sequelize.INTEGER, primaryKey: true } });
+        await qi.bulkInsert(table, [{ id: 45 }]);
+        const options = { sequelize: db, quiet: true };
+        await expect(runMigrations({ ...options, direction: 'up' })).rejects.toThrow(/preesistenti/);
+        expect(await qi.showAllTables()).toEqual([table]);
+        await expect(runMigrations({ ...options, direction: 'down' }))
+          .resolves.toMatchObject({ reverted: [] });
+        expect(await qi.select(null, table, { attributes: ['id'] })).toEqual([{ id: 45 }]);
+      } finally {
+        await db.close();
+      }
+    },
+  );
+
+  test('up rispetta tabelle estranee e controlla i conflitti anche con SequelizeMeta vuota', async () => {
+    const db = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    try {
+      const qi = db.getQueryInterface();
+      const options = { sequelize: db, quiet: true };
+      await qi.createTable('External', { id: { type: Sequelize.INTEGER } });
+      await expect(runMigrations(options)).resolves.toMatchObject({ applied: [INITIAL] });
+      await runMigrations({ ...options, direction: 'down' });
+      await qi.createTable('users', { id: { type: Sequelize.INTEGER } });
+      await expect(runMigrations(options)).rejects.toThrow(/preesistenti/);
+      expect(await qi.select(null, META_TABLE, { attributes: ['name'] })).toEqual([]);
+      expect((await qi.showAllTables()).sort()).toEqual(['External', META_TABLE, 'users']);
+    } finally {
+      await db.close();
+    }
+  });
+
   test('up applica la migrazione iniziale e crea tutte le tabelle', async () => {
     const result = await runMigrations({ sequelize, direction: 'up', quiet: true });
 

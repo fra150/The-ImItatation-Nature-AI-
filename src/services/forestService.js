@@ -99,14 +99,8 @@ const createChart = async (data) => {
   }
 };
 
-async function insertForestData(data) {
-  try {
-    const newForestData = await forestModel.create(data);
-    return newForestData;
-  } catch (error) {
-    console.error('Error inserting forest data:', error);
-    throw error;
-  }
+function insertForestData(data) {
+  return forestModel.create(data);
 }
 
 module.exports = {
