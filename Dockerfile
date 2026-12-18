@@ -3,7 +3,7 @@
 # Multi-stage: le dipendenze native vengono compilate nello stage "deps" e
 # l'immagine finale resta senza toolchain, gira non-root ed espone /health/ready.
 
-FROM node:22-bookworm-slim AS deps
+FROM node:25-bookworm-slim AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 
@@ -17,7 +17,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:25-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3001
