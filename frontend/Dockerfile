@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Frontend React/Vite — build statico servito da nginx (profilo compose "ui").
 
-FROM node:22-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
